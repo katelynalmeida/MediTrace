@@ -1222,7 +1222,7 @@ def compute_embeddings_batch(texts: List[str]) -> Tuple[List[List[float]], str]:
 
     if emb_prov == "gemini" and client.api_key:
         try:
-            emb_model = settings.EMBEDDING_MODEL if "embedding" in settings.EMBEDDING_MODEL else "text-embedding-004"
+            emb_model = settings.EMBEDDING_MODEL if "embedding" in settings.EMBEDDING_MODEL else "gemini-embedding-001"
             vectors: List[List[float]] = []
             for t in texts:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{emb_model}:embedContent"

@@ -457,13 +457,17 @@ class LLMProviderClient:
                 gen_cfg: Dict[str, Any] = {"temperature": temperature}
                 if json_mode:
                     gen_cfg["responseMimeType"] = "application/json"
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={self.api_key}"
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
                 payload = {
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
                     "contents": [{"role": "user", "parts": parts_gem}],
                     "generationConfig": gen_cfg,
                 }
-                data = self._http_post(url, headers={"Content-Type": "application/json"}, payload=payload)
+                data = self._http_post(
+                    url,
+                    headers={"Content-Type": "application/json", "x-goog-api-key": self.api_key},
+                    payload=payload,
+                )
                 text = data["candidates"][0]["content"]["parts"][0]["text"]
                 return text, f"gemini:{model_name}", None
 
@@ -1215,10 +1219,10 @@ def compute_embeddings_batch(texts: List[str]) -> Tuple[List[List[float]], str]:
             emb_model = settings.EMBEDDING_MODEL if "embedding" in settings.EMBEDDING_MODEL else "text-embedding-004"
             vectors: List[List[float]] = []
             for t in texts:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{emb_model}:embedContent?key={client.api_key}"
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{emb_model}:embedContent"
                 data = client._http_post(
                     url,
-                    headers={"Content-Type": "application/json"},
+                    headers={"Content-Type": "application/json", "x-goog-api-key": client.api_key},
                     payload={"content": {"parts": [{"text": t}]}},
                 )
                 vectors.append(_normalize_vec(np.array(data["embedding"]["values"], dtype=np.float32)))

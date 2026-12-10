@@ -188,7 +188,7 @@ def verify_extracted_information(
         _reindex_record_embeddings(db, record, payload.raw_text)
 
     kept_entities = []
-    if payload.entities is not None and (len(payload.entities) > 0 or payload.review_status == "verified"):
+    if "entities" in payload.model_fields_set or len(payload.entities) > 0 or payload.review_status == "verified":
         db.query(ExtractedEntity).filter(ExtractedEntity.record_id == record.id).delete()
         for item in payload.entities:
             if (item.action or "confirm").lower() == "reject":

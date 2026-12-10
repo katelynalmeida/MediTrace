@@ -1,0 +1,32 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Node / Vite / Vercel
+node_modules/
+dist/
+.vercel/
+
+# Environment & Secrets (never commit real secrets)
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Runtime Storage, Database & Compiled Helpers
+backend/storage/meditrace.db
+backend/storage/uploads/*
+!backend/storage/uploads/.gitkeep
+backend/storage/vectors/*
+!backend/storage/vectors/.gitkeep
+backend/storage/vision_ocr
+
+# OS & Editors
+.DS_Store
+.vscode/
+.idea/
+*.log

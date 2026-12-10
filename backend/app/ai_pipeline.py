@@ -1422,14 +1422,22 @@ class VectorIndexStore:
         query_vector: List[float],
         allowed_record_ids: Optional[List[int]] = None,
         top_k: int = 5,
+        db: Any = None,
     ) -> List[Dict[str, Any]]:
         """
         Pre-filters strictly by patient_id (and permitted record_ids if provided)
         BEFORE evaluating vector similarity. Zero cross-patient leakage possible.
+        Falls back to relational DocumentEmbedding rows (pre-filtered by patient_id
+        and allowed_record_ids) when local sqlite-vec cache is cold on serverless.
         """
         if not query_vector:
             return []
         if allowed_record_ids is not None and len(allowed_record_ids) == 0:
+            return []
+
+        q_arr = np.asarray(query_vector, dtype=np.float32)
+        q_norm = float(np.linalg.norm(q_arr))
+        if q_norm == 0:
             return []
 
         with self._connect() as conn:
@@ -1447,41 +1455,75 @@ class VectorIndexStore:
                 params.extend(int(rid) for rid in allowed_record_ids)
 
             candidate_rows = conn.execute(sql, params).fetchall()
-            if not candidate_rows:
-                return []
+            if candidate_rows:
+                scored: List[Dict[str, Any]] = []
+                for row in candidate_rows:
+                    dim = int(row["embedding_dim"])
+                    if dim != len(query_vector):
+                        continue
+                    vec_arr = np.frombuffer(row["vector_blob"], dtype=np.float32)
+                    denom = float(np.linalg.norm(vec_arr)) * q_norm
+                    sim = float(np.dot(q_arr, vec_arr) / denom) if denom > 0 else 0.0
+                    scored.append(
+                        {
+                            "chunk_id": row["id"],
+                            "patient_id": row["patient_id"],
+                            "record_id": row["record_id"],
+                            "page_number": row["page_number"],
+                            "chunk_index": row["chunk_index"],
+                            "title": row["title"],
+                            "category": row["category"],
+                            "record_date": row["record_date"],
+                            "hospital_or_lab": row["hospital_or_lab"],
+                            "chunk_text": row["chunk_text"],
+                            "score": round(sim, 4),
+                        }
+                    )
+                if scored:
+                    scored.sort(key=lambda x: x["score"], reverse=True)
+                    return scored[:top_k]
 
-            q_arr = np.asarray(query_vector, dtype=np.float32)
-            q_norm = float(np.linalg.norm(q_arr))
-            if q_norm == 0:
-                return []
+        if db is None:
+            return []
 
-            scored: List[Dict[str, Any]] = []
-            # If sqlite-vec is active AND candidate dimensions match, also allow vec_distance_cosine
-            for row in candidate_rows:
-                dim = int(row["embedding_dim"])
-                if dim != len(query_vector):
-                    continue
-                vec_arr = np.frombuffer(row["vector_blob"], dtype=np.float32)
-                denom = float(np.linalg.norm(vec_arr)) * q_norm
-                sim = float(np.dot(q_arr, vec_arr) / denom) if denom > 0 else 0.0
-                scored.append(
-                    {
-                        "chunk_id": row["id"],
-                        "patient_id": row["patient_id"],
-                        "record_id": row["record_id"],
-                        "page_number": row["page_number"],
-                        "chunk_index": row["chunk_index"],
-                        "title": row["title"],
-                        "category": row["category"],
-                        "record_date": row["record_date"],
-                        "hospital_or_lab": row["hospital_or_lab"],
-                        "chunk_text": row["chunk_text"],
-                        "score": round(sim, 4),
-                    }
-                )
+        from app.models import DocumentEmbedding, MedicalRecord
 
-            scored.sort(key=lambda x: x["score"], reverse=True)
-            return scored[:top_k]
+        query = (
+            db.query(DocumentEmbedding, MedicalRecord)
+            .join(MedicalRecord, DocumentEmbedding.record_id == MedicalRecord.id)
+            .filter(DocumentEmbedding.patient_id == int(patient_id))
+        )
+        if allowed_record_ids is not None:
+            query = query.filter(DocumentEmbedding.record_id.in_([int(r) for r in allowed_record_ids]))
+
+        scored_db: List[Dict[str, Any]] = []
+        for emb, rec in query.all():
+            try:
+                vec_list = json.loads(emb.embedding_json)
+            except Exception:
+                continue
+            if len(vec_list) != len(query_vector):
+                continue
+            vec_arr = np.asarray(vec_list, dtype=np.float32)
+            denom = float(np.linalg.norm(vec_arr)) * q_norm
+            sim = float(np.dot(q_arr, vec_arr) / denom) if denom > 0 else 0.0
+            scored_db.append(
+                {
+                    "chunk_id": emb.id,
+                    "patient_id": emb.patient_id,
+                    "record_id": rec.id,
+                    "page_number": getattr(emb, "page_number", 1) or 1,
+                    "chunk_index": emb.chunk_index,
+                    "title": rec.title,
+                    "category": rec.category,
+                    "record_date": rec.record_date,
+                    "hospital_or_lab": rec.hospital_or_lab,
+                    "chunk_text": emb.chunk_text,
+                    "score": round(sim, 4),
+                }
+            )
+        scored_db.sort(key=lambda x: x["score"], reverse=True)
+        return scored_db[:top_k]
 
 
 def get_vector_store() -> VectorIndexStore:

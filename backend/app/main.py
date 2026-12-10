@@ -14,11 +14,16 @@ async def lifespan(app: FastAPI):
     yield
 
 
+is_prod = settings.ENVIRONMENT.lower() == "production"
+
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description="MediTrace — Multimodal AI-Powered Medical Record Intelligence and Clinical Decision Support System",
     lifespan=lifespan,
+    docs_url=None if is_prod else "/docs",
+    redoc_url=None if is_prod else "/redoc",
+    openapi_url=None if is_prod else "/openapi.json",
 )
 
 app.add_middleware(
@@ -38,10 +43,17 @@ app.include_router(clinical_router.router)
 
 @app.get("/api/health")
 def health_check():
+    storage_mode = (
+        "postgres"
+        if not settings.DATABASE_URL.startswith("sqlite")
+        else ("ephemeral-sqlite" if settings.ENVIRONMENT.lower() == "production" else "sqlite")
+    )
     return {
         "status": "ok",
         "service": settings.APP_NAME,
         "version": settings.APP_VERSION,
         "environment": settings.ENVIRONMENT,
         "llm_provider": settings.LLM_PROVIDER or "unconfigured",
+        "storage_mode": storage_mode,
+        "blob_configured": bool((settings.BLOB_READ_WRITE_TOKEN or "").strip()),
     }

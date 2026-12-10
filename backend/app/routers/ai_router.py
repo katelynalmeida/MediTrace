@@ -396,6 +396,7 @@ def rag_assistant_chat(
             query_vector=query_vec,
             allowed_record_ids=allowed_record_ids,
             top_k=payload.top_k,
+            db=db,
         )
 
     # Structured clinical context strictly scoped to patient (and permitted records for doctors)

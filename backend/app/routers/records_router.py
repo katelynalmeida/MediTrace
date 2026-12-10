@@ -17,11 +17,17 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 import app.database as database_mod
+from app.storage_backend import (
+    delete_stored_file,
+    materialize_local_file,
+    read_stored_bytes,
+    save_uploaded_bytes,
+)
 from app.ai_pipeline import (
     chunk_pages_and_text,
     compute_embeddings_batch,
@@ -116,8 +122,9 @@ def process_record_pipeline(record_id: int, run_ai: bool = True) -> None:
         record.error_message = ""
         db.commit()
 
+        local_path, should_cleanup = materialize_local_file(record.file_path, record.file_name, temp_dir=UPLOAD_DIR)
         try:
-            extract_res = extract_text_from_file(record.file_path, record.mime_type)
+            extract_res = extract_text_from_file(local_path, record.mime_type)
         except Exception as exc:
             record.processing_status = "failed"
             record.review_status = "needs_attention"
@@ -125,6 +132,9 @@ def process_record_pipeline(record_id: int, run_ai: bool = True) -> None:
             record.status_message = "Failed to read document file. Please retry or upload a clearer file."
             db.commit()
             return
+        finally:
+            if should_cleanup:
+                delete_stored_file(local_path)
 
         raw_text = (extract_res.get("text") or "").strip()
         conf = float(extract_res.get("confidence", 0.0) or 0.0)
@@ -434,8 +444,12 @@ async def upload_medical_records(
             duplicate_warnings.append(dup_msg)
 
         safe_filename = f"{uuid.uuid4().hex}_{Path(orig_name).name.replace(' ', '_')}"
-        dest_path = UPLOAD_DIR / safe_filename
-        dest_path.write_bytes(content)
+        stored_location = save_uploaded_bytes(
+            safe_filename=safe_filename,
+            content=content,
+            mime_type=up_file.content_type or "application/octet-stream",
+            upload_dir=UPLOAD_DIR,
+        )
 
         doc_type, modality = _infer_doc_type_and_modality(ext, category)
         rec_title = (
@@ -454,7 +468,7 @@ async def upload_medical_records(
             document_type=doc_type,
             modality=modality,
             file_name=orig_name,
-            file_path=str(dest_path),
+            file_path=stored_location,
             file_size=len(content),
             file_hash=file_hash,
             mime_type=up_file.content_type or "application/octet-stream",
@@ -676,15 +690,26 @@ def download_or_preview_record_file(
         raise HTTPException(status_code=401, detail="Authentication or valid signed file URL required.")
 
     verify_patient_access(db, auth_user, record.patient_id)
-    file_path = Path(record.file_path)
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail="Stored file not found on disk.")
-
     headers = {}
     if download:
         headers["Content-Disposition"] = f'attachment; filename="{record.file_name}"'
     else:
         headers["Content-Disposition"] = f'inline; filename="{record.file_name}"'
+
+    if record.file_path.startswith("http://") or record.file_path.startswith("https://"):
+        try:
+            blob_bytes = read_stored_bytes(record.file_path)
+        except Exception:
+            raise HTTPException(status_code=404, detail="Stored blob file could not be retrieved.")
+        return Response(
+            content=blob_bytes,
+            media_type=record.mime_type or "application/octet-stream",
+            headers=headers,
+        )
+
+    file_path = Path(record.file_path)
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="Stored file not found on disk.")
 
     return FileResponse(
         path=str(file_path),
@@ -746,7 +771,7 @@ def delete_record(
             detail="Doctors can only delete records they uploaded; patients retain ownership of self-uploaded records.",
         )
 
-    file_path = Path(record.file_path)
+    stored_path = record.file_path
     title = record.title
     patient_id = record.patient_id
 
@@ -755,11 +780,7 @@ def delete_record(
     db.delete(record)
     db.commit()
 
-    if file_path.exists():
-        try:
-            file_path.unlink()
-        except Exception:
-            pass
+    delete_stored_file(stored_path)
 
     log_audit(
         db,

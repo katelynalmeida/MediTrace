@@ -6,9 +6,9 @@
 ---
 
 ## 1. CodeRabbit Availability Check
-- Checked local environment for CodeRabbit CLI (`which coderabbit`, `/opt/homebrew/bin/coderabbit`, `/usr/local/bin/coderabbit`, `~/.local/bin/coderabbit`): CLI binary is not installed.
-- Checked installed Antigravity plugin accounts (`list_plugin_accounts`): the `coderabbit` MCP plugin is present but not yet signed in by the user (`coderabbit_coderabbit: needs sign in`).
-- Completed a comprehensive manual senior-engineer & OWASP security review across the entire diff (`main..fix/real-data-pipeline`) below, and surfaced the CodeRabbit sign-in card in chat if an automated CodeRabbit PR/MCP pass is also desired.
+- Checked Antigravity CodeRabbit MCP `connection_status` after user sign-in: `authenticated: true` (`organizationName: "katelynalmeida"`, `region: "us"`).
+- Checked local environment for CodeRabbit CLI (`which coderabbit`, `/opt/homebrew/bin/coderabbit`, `/usr/local/bin/coderabbit`, `~/.local/bin/coderabbit`): CLI binary is not installed (`NO_CODERABBIT_BIN`), and local reviews via the CodeRabbit plugin require an installed local `coderabbit` CLI (while hosted PR reviews require a pushed GitHub repository; `git remote -v` is empty).
+- Completed a comprehensive manual senior-engineer & OWASP security review across `main..fix/real-data-pipeline` below. To also run automated CodeRabbit analysis, install the CodeRabbit CLI locally (`https://docs.coderabbit.ai/cli`) or push `fix/real-data-pipeline` to GitHub and open a pull request.
 
 ---
 

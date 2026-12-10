@@ -396,10 +396,16 @@ class LLMProviderClient:
         return ""
 
     def _http_post(self, url: str, headers: Dict[str, str], payload: Dict[str, Any], timeout: float = 45.0) -> Dict[str, Any]:
+        import time
+
         with httpx.Client(timeout=timeout) as client:
-            resp = client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            return resp.json()
+            for attempt in range(2):
+                resp = client.post(url, headers=headers, json=payload)
+                if resp.status_code in {429, 502, 503, 504} and attempt == 0:
+                    time.sleep(0.8)
+                    continue
+                resp.raise_for_status()
+                return resp.json()
 
     def call_chat(
         self,

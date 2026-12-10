@@ -3,20 +3,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.database import Base, SessionLocal, engine
+from app.database import Base, ensure_schema_columns, engine
 from app.routers import ai_router, auth_router, clinical_router, patients_router, records_router
-from app.seed import seed_database
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
-    if settings.ENABLE_DEMO_SEED:
-        db = SessionLocal()
-        try:
-            seed_database(db)
-        finally:
-            db.close()
+    ensure_schema_columns(engine)
     yield
 
 
@@ -49,6 +43,5 @@ def health_check():
         "service": settings.APP_NAME,
         "version": settings.APP_VERSION,
         "environment": settings.ENVIRONMENT,
-        "llm_provider": settings.LLM_PROVIDER,
-        "demo_seed_enabled": settings.ENABLE_DEMO_SEED,
+        "llm_provider": settings.LLM_PROVIDER or "unconfigured",
     }

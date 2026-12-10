@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "MediTrace API"
     APP_VERSION: str = "1.0.0"
     ENVIRONMENT: str = "development"  # development | production
-    ENABLE_DEMO_SEED: bool = True
+    ENABLE_DEMO_SEED: bool = False
 
     DATABASE_URL: str = f"sqlite:///{(STORAGE_DIR / 'meditrace.db').as_posix()}"
     SECRET_KEY: str = _DEV_SECRET_PLACEHOLDER
@@ -37,10 +37,16 @@ class Settings(BaseSettings):
         ".csv",
         ".json",
     )
-    # Optional configurable LLM provider (openai / gemini / deterministic)
-    LLM_PROVIDER: str = "deterministic"
+    # Configurable LLM provider (anthropic | openai | gemini)
+    LLM_PROVIDER: str = ""
     LLM_API_KEY: str = ""
     LLM_MODEL: str = ""
+
+    # Vector embeddings & retrieval settings
+    EMBEDDING_PROVIDER: str = "local"  # local | openai | gemini | auto
+    EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
+    VECTOR_DB_PATH: str = ""
+    SIGNED_URL_TTL_SECONDS: int = 300
     CORS_ORIGINS: List[str] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",

@@ -128,7 +128,9 @@ class EntityVerificationItem(BaseModel):
     entity_value: str = ""
     unit: str = ""
     reference_range: str = ""
+    page_number: int = 1
     verified_by_user: bool = True
+    action: str = "confirm"  # confirm | edit | reject
 
 
 class VerifyExtractedRequest(BaseModel):
@@ -136,6 +138,46 @@ class VerifyExtractedRequest(BaseModel):
     raw_text: Optional[str] = None
     entities: List[EntityVerificationItem] = []
     review_status: str = "verified"
+
+
+class LLMLabResult(BaseModel):
+    name: str
+    value: Optional[str] = None
+    unit: Optional[str] = None
+    reference_range: Optional[str] = None
+    flag: Optional[str] = None
+    page: Optional[int] = 1
+
+
+class LLMVital(BaseModel):
+    type: str
+    value: Optional[float] = None
+    systolic: Optional[float] = None
+    diastolic: Optional[float] = None
+    unit: Optional[str] = None
+    page: Optional[int] = 1
+
+
+class LLMMedication(BaseModel):
+    name: str
+    dosage: Optional[str] = None
+    frequency: Optional[str] = None
+    duration: Optional[str] = None
+    page: Optional[int] = 1
+
+
+class LLMExtractedReport(BaseModel):
+    document_type: Optional[str] = None
+    report_date: Optional[str] = None
+    facility: Optional[str] = None
+    doctor_name: Optional[str] = None
+    patient_name_on_report: Optional[str] = None
+    lab_results: List[LLMLabResult] = Field(default_factory=list)
+    vitals: List[LLMVital] = Field(default_factory=list)
+    medications: List[LLMMedication] = Field(default_factory=list)
+    diagnoses_mentioned: List[str] = Field(default_factory=list)
+    impressions: Optional[str] = None
+    advice_text: Optional[str] = None
 
 
 class AISummarizeRequest(BaseModel):

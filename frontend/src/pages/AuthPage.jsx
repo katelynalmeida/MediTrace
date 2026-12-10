@@ -4,33 +4,6 @@ import { ArrowLeft, Lock, Mail, Stethoscope, User, UserPlus } from 'lucide-react
 import MediTraceLogo from '../components/MediTraceLogo';
 import { useAuth } from '../context/AuthContext';
 
-const DEMO_ACCOUNTS = [
-  {
-    label: 'Dr. Ananya Sharma (Cardiology)',
-    email: 'dr.sharma@meditrace.demo',
-    pass: 'Doctor@123',
-    role: 'doctor',
-  },
-  {
-    label: 'Arjun Mehta (Patient MT-PT-1001)',
-    email: 'arjun.mehta@meditrace.demo',
-    pass: 'Patient@123',
-    role: 'patient',
-  },
-  {
-    label: 'Priya Nair (Patient MT-PT-1002)',
-    email: 'priya.nair@meditrace.demo',
-    pass: 'Patient@123',
-    role: 'patient',
-  },
-  {
-    label: 'Dr. Vikram Patel (Endocrinology)',
-    email: 'dr.patel@meditrace.demo',
-    pass: 'Doctor@123',
-    role: 'doctor',
-  },
-];
-
 export default function AuthPage() {
   const [searchParams] = useSearchParams();
   const initialRole = searchParams.get('role') === 'doctor' ? 'doctor' : 'patient';
@@ -71,21 +44,6 @@ export default function AuthPage() {
           blood_group: bloodGroup,
         });
       }
-      navigate('/app/dashboard');
-    } catch (err) {
-      addToast(err.message, 'error');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDemoFill = async (acc) => {
-    setEmail(acc.email);
-    setPassword(acc.pass);
-    setMode('login');
-    setSubmitting(true);
-    try {
-      await login(acc.email, acc.pass);
       navigate('/app/dashboard');
     } catch (err) {
       addToast(err.message, 'error');
@@ -204,7 +162,7 @@ export default function AuthPage() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@meditrace.demo"
+                  placeholder="you@example.com"
                   className="w-full rounded-xl border border-slate-200 pl-10 pr-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
                 />
               </div>
@@ -312,51 +270,38 @@ export default function AuthPage() {
           </form>
         </div>
 
-        {/* Right: Quick Synthetic Demo Credentials */}
+        {/* Right: Platform Overview & Privacy Guarantees */}
         <div className="lg:col-span-5 bg-slate-900 text-white rounded-3xl p-6 sm:p-7 shadow-xl space-y-5">
           <div>
             <span className="text-[11px] font-bold uppercase tracking-widest text-teal-400">
-              Panel Demonstration Access
+              Patient-Owned Intelligence
             </span>
             <h2 className="font-display text-xl font-bold mt-1">
-              Synthetic Demo Accounts
+              Your Records, Verified
             </h2>
             <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-              Click any fictional demonstration account below for instant sign-in with pre-populated
-              multimodal medical records, vitals, ECGs, and consent permissions.
+              Sign in or create a new patient or clinician account to upload lab reports, prescriptions,
+              and imaging documents with full source traceability.
             </p>
           </div>
 
-          <div className="space-y-2.5">
-            {DEMO_ACCOUNTS.map((acc) => (
-              <button
-                key={acc.email}
-                onClick={() => handleDemoFill(acc)}
-                disabled={submitting}
-                className="w-full text-left rounded-2xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700 hover:border-teal-500/60 p-3.5 transition-all cursor-pointer"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-white">{acc.label}</span>
-                  <span
-                    className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                      acc.role === 'doctor'
-                        ? 'bg-blue-500/20 text-blue-300'
-                        : 'bg-teal-500/20 text-teal-300'
-                    }`}
-                  >
-                    {acc.role}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-400 font-mono mt-1">
-                  {acc.email} • {acc.pass}
-                </p>
-              </button>
-            ))}
+          <div className="space-y-3 text-xs text-slate-300">
+            <div className="rounded-2xl bg-slate-800/70 border border-slate-700 p-3.5">
+              <p className="font-semibold text-white">Document-Grounded Extraction</p>
+              <p className="text-slate-400 mt-1">
+                Every lab value, vital sign, and prescription is cross-checked against your uploaded file and requires your confirmation.
+              </p>
+            </div>
+            <div className="rounded-2xl bg-slate-800/70 border border-slate-700 p-3.5">
+              <p className="font-semibold text-white">Patient-Scoped Retrieval</p>
+              <p className="text-slate-400 mt-1">
+                Clinicians can only view records you explicitly share, and all AI assistant queries are strictly isolated per patient.
+              </p>
+            </div>
           </div>
 
           <div className="rounded-2xl bg-slate-800/50 border border-slate-700/70 p-3.5 text-[11px] text-slate-400 leading-relaxed">
-            All demonstration profiles contain purely synthetic medical data created for academic
-            evaluation. No real patient health information is stored.
+            MediTrace extracts and organizes values explicitly written in your uploaded records. It does not generate automated medical diagnoses.
           </div>
         </div>
       </div>

@@ -18,12 +18,12 @@ dist/
 !.env.*.example
 
 # Runtime Storage, Database & Compiled Helpers
-backend/storage/meditrace.db
+backend/storage/*.db
+storage/*.db
 backend/storage/uploads/*
 !backend/storage/uploads/.gitkeep
 backend/storage/vectors/*
 !backend/storage/vectors/.gitkeep
-backend/storage/vision_ocr
 
 # OS & Editors
 .DS_Store

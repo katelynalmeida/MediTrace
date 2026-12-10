@@ -97,8 +97,12 @@ class MedicalRecord(Base):
     file_path = Column(String(512), nullable=False)
     file_size = Column(Integer, default=0)
     mime_type = Column(String(128), default="application/octet-stream")
-    processing_status = Column(String(32), default="pending")  # pending, processing, completed, failed
+    processing_status = Column(String(32), default="queued")  # queued, processing, completed, needs_review, failed
     review_status = Column(String(32), default="pending_review")  # pending_review, verified, needs_attention
+    status_message = Column(String(500), default="")
+    error_message = Column(Text, default="")
+    file_hash = Column(String(64), nullable=True, index=True)
+    patient_name_warning = Column(String(500), default="")
     raw_text = Column(Text, default="")
     ocr_confidence = Column(Float, default=0.0)
     ocr_engine = Column(String(64), default="none")
@@ -111,6 +115,9 @@ class MedicalRecord(Base):
     extracted_entities = relationship("ExtractedEntity", back_populates="record", cascade="all, delete-orphan")
     ai_summary = relationship("AISummary", back_populates="record", uselist=False, cascade="all, delete-orphan")
     embeddings = relationship("DocumentEmbedding", back_populates="record", cascade="all, delete-orphan")
+    measurements = relationship("MedicalMeasurement", back_populates="record", cascade="all, delete-orphan")
+    prescriptions = relationship("Prescription", back_populates="record", cascade="all, delete-orphan")
+    clinical_notes = relationship("ClinicalNote", back_populates="record", cascade="all, delete-orphan")
 
 
 class MedicalMeasurement(Base):
@@ -131,6 +138,7 @@ class MedicalMeasurement(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow)
 
     patient = relationship("Patient", back_populates="measurements")
+    record = relationship("MedicalRecord", back_populates="measurements")
 
 
 class Prescription(Base):
@@ -153,6 +161,7 @@ class Prescription(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow)
 
     patient = relationship("Patient", back_populates="prescriptions")
+    record = relationship("MedicalRecord", back_populates="prescriptions")
 
 
 class ClinicalNote(Base):
@@ -169,6 +178,7 @@ class ClinicalNote(Base):
 
     patient = relationship("Patient", back_populates="clinical_notes")
     doctor = relationship("Doctor", back_populates="clinical_notes")
+    record = relationship("MedicalRecord", back_populates="clinical_notes")
 
 
 class ExtractedEntity(Base):
@@ -181,6 +191,7 @@ class ExtractedEntity(Base):
     entity_value = Column(String(255), default="")
     unit = Column(String(64), default="")
     reference_range = Column(String(128), default="")
+    page_number = Column(Integer, default=1)
     confidence = Column(Float, default=0.85)
     verified_by_user = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), default=utcnow)
@@ -218,6 +229,7 @@ class DocumentEmbedding(Base):
     record_id = Column(Integer, ForeignKey("medical_records.id"), index=True, nullable=False)
     patient_id = Column(Integer, ForeignKey("patients.id"), index=True, nullable=False)
     chunk_index = Column(Integer, default=0)
+    page_number = Column(Integer, default=1)
     chunk_text = Column(Text, nullable=False)
     embedding_json = Column(Text, nullable=False)
     token_count = Column(Integer, default=0)

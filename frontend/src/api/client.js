@@ -14,11 +14,25 @@ export function setStoredToken(token) {
 }
 
 export function getRecordFileUrl(recordId, download = false) {
-  const token = getStoredToken();
   const params = new URLSearchParams();
   if (download) params.set('download', 'true');
-  if (token) params.set('token', token);
-  return `${API_BASE}/records/${recordId}/file?${params.toString()}`;
+  const q = params.toString();
+  return `${API_BASE}/records/${recordId}/file${q ? `?${q}` : ''}`;
+}
+
+export async function fetchSignedRecordFileUrl(recordId, download = false) {
+  const query = download ? '?download=true' : '';
+  const res = await apiRequest(`/records/${recordId}/file-url${query}`);
+  const origin = API_BASE.replace(/\/api$/, '');
+  return `${origin}${res.url}`;
+}
+
+export async function getRecordStatus(recordId) {
+  return apiRequest(`/records/${recordId}/status`);
+}
+
+export async function reprocessRecord(recordId) {
+  return apiRequest(`/records/${recordId}/reprocess`, { method: 'POST' });
 }
 
 export async function apiRequest(path, options = {}) {

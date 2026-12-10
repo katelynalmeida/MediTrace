@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   Download,
@@ -8,12 +9,19 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
+  Loader2,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
-import { apiRequest, getRecordFileUrl } from '../api/client';
+import {
+  apiRequest,
+  fetchSignedRecordFileUrl,
+  getRecordStatus,
+  reprocessRecord,
+} from '../api/client';
 import DocumentViewerModal from '../components/DocumentViewerModal';
 import { useAuth } from '../context/AuthContext';
 
@@ -28,14 +36,16 @@ const CATEGORIES = [
 ];
 
 export default function RecordsPage() {
-  const { user, selectedPatientId, addToast } = useAuth();
+  const { user, selectedPatientId, addToast, dataVersion, invalidateData } = useAuth();
   const isDoctor = user?.role === 'doctor';
 
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [viewingRecord, setViewingRecord] = useState(null);
+  const previousStatusRef = useRef({});
 
   // Upload state
   const [showUpload, setShowUpload] = useState(false);
@@ -46,25 +56,76 @@ export default function RecordsPage() {
   const [recordDate, setRecordDate] = useState(new Date().toISOString().slice(0, 10));
   const [uploading, setUploading] = useState(false);
 
-  const loadRecords = async () => {
-    setLoading(true);
+  const loadRecords = async (silent = false) => {
+    if (!silent) setLoading(true);
+    setLoadError('');
     try {
       const params = new URLSearchParams();
       if (isDoctor && selectedPatientId) params.set('patient_id', selectedPatientId);
       if (categoryFilter !== 'all') params.set('category', categoryFilter);
       if (search.trim()) params.set('search', search.trim());
       const res = await apiRequest(`/records?${params.toString()}`);
-      setRecords(res.records || []);
+      const list = res.records || [];
+      list.forEach((r) => {
+        previousStatusRef.current[r.id] = r.processing_status;
+      });
+      setRecords(list);
     } catch (err) {
+      setLoadError(err.message);
       addToast(err.message, 'error');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadRecords();
-  }, [selectedPatientId, categoryFilter]);
+  }, [selectedPatientId, categoryFilter, dataVersion]);
+
+  // Poll any queued or processing records every 2 seconds until terminal
+  useEffect(() => {
+    const activeIds = records
+      .filter((r) => ['queued', 'processing'].includes(r.processing_status))
+      .map((r) => r.id);
+    if (activeIds.length === 0) return;
+
+    const timer = setInterval(async () => {
+      let finishedAny = false;
+      const updates = {};
+      await Promise.all(
+        activeIds.map(async (rid) => {
+          try {
+            const st = await getRecordStatus(rid);
+            updates[rid] = st;
+            const prev = previousStatusRef.current[rid];
+            if (prev !== st.processing_status && ['completed', 'needs_review', 'failed'].includes(st.processing_status)) {
+              finishedAny = true;
+              previousStatusRef.current[rid] = st.processing_status;
+              if (st.processing_status === 'completed') {
+                addToast(`Document #${rid} processed (${st.entity_count} fields extracted).`, 'success');
+              } else {
+                addToast(st.error_message || st.status_message || `Document #${rid} needs review.`, 'error');
+              }
+            }
+          } catch {
+            // ignore transient polling failure
+          }
+        })
+      );
+
+      if (Object.keys(updates).length > 0) {
+        setRecords((prev) =>
+          prev.map((rec) => (updates[rec.id] ? { ...rec, ...updates[rec.id] } : rec))
+        );
+      }
+      if (finishedAny) {
+        await loadRecords(true);
+        invalidateData();
+      }
+    }, 2000);
+
+    return () => clearInterval(timer);
+  }, [records]);
 
   const handleUploadSubmit = async (e) => {
     e.preventDefault();
@@ -87,17 +148,56 @@ export default function RecordsPage() {
         method: 'POST',
         body: fd,
       });
-      addToast(res.message || 'Uploaded and processed!', 'success');
+      if (res.duplicate_warnings?.length) {
+        res.duplicate_warnings.forEach((w) => addToast(w, 'info'));
+      }
+      addToast(res.message || 'Uploaded and queued for extraction.', 'success');
       setShowUpload(false);
       setFiles([]);
       setTitle('');
       setHospital('');
-      await loadRecords();
-      if (res.record) setViewingRecord(res.record);
+      if (res.records?.length) {
+        res.records.forEach((r) => {
+          previousStatusRef.current[r.id] = r.processing_status;
+        });
+        setRecords((prev) => [...res.records, ...prev.filter((p) => !res.records.some((n) => n.id === p.id))]);
+      }
+      invalidateData();
     } catch (err) {
       addToast(err.message, 'error');
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleReprocess = async (rec) => {
+    try {
+      await reprocessRecord(rec.id);
+      previousStatusRef.current[rec.id] = 'queued';
+      setRecords((prev) =>
+        prev.map((r) =>
+          r.id === rec.id
+            ? {
+                ...r,
+                processing_status: 'queued',
+                status_message: 'Re-queued for document reading & extraction...',
+                error_message: '',
+              }
+            : r
+        )
+      );
+      addToast(`Queued '${rec.title}' for reprocessing.`, 'info');
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  };
+
+  const handleDownload = async (rec) => {
+    try {
+      const url = await fetchSignedRecordFileUrl(rec.id, true);
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      addToast(err.message, 'error');
     }
   };
 
@@ -106,6 +206,7 @@ export default function RecordsPage() {
     try {
       await apiRequest(`/records/${rec.id}`, { method: 'DELETE' });
       addToast('Medical record deleted.', 'info');
+      invalidateData();
       loadRecords();
     } catch (err) {
       addToast(err.message, 'error');
@@ -254,18 +355,51 @@ export default function RecordsPage() {
             <div key={i} className="h-48 rounded-2xl bg-white border border-slate-200 animate-pulse" />
           ))}
         </div>
+      ) : loadError ? (
+        <div className="rounded-2xl bg-rose-50 border border-rose-200 p-8 text-center space-y-2">
+          <p className="text-sm font-semibold text-rose-800">{loadError}</p>
+          <button
+            onClick={() => loadRecords()}
+            className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+          >
+            Retry Loading Records
+          </button>
+        </div>
       ) : records.length === 0 ? (
-        <div className="rounded-2xl bg-white border border-slate-200 p-12 text-center">
-          <FileText className="h-10 w-10 text-slate-300 mx-auto mb-3" />
-          <p className="font-semibold text-slate-700">No medical records found</p>
-          <p className="text-sm text-slate-500 mt-1">
-            Upload a document or use the Camera Scanner to digitize a prescription or report.
+        <div className="rounded-2xl bg-white border border-slate-200 p-12 text-center space-y-3">
+          <FileText className="h-10 w-10 text-slate-300 mx-auto" />
+          <p className="font-semibold text-slate-700">No records yet. Upload your first report</p>
+          <p className="text-sm text-slate-500">
+            Upload a PDF, photo, or CSV file or use the Camera Scanner to extract verified values.
           </p>
+          <button
+            onClick={() => setShowUpload(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+          >
+            <Upload className="h-3.5 w-3.5" /> Upload First Report
+          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {records.map((rec) => {
             const Icon = getIconForDoc(rec.document_type);
+            const procStatus = rec.processing_status || 'completed';
+            const statusLabel =
+              procStatus === 'queued'
+                ? 'Queued'
+                : procStatus === 'processing'
+                ? 'Reading document'
+                : procStatus === 'needs_review'
+                ? 'Needs review'
+                : procStatus === 'failed'
+                ? 'Failed'
+                : 'Completed';
+            const statusClass =
+              procStatus === 'completed'
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                : procStatus === 'queued' || procStatus === 'processing'
+                ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                : 'bg-rose-50 text-rose-700 border border-rose-200';
             return (
               <div
                 key={rec.id}
@@ -277,23 +411,27 @@ export default function RecordsPage() {
                       <Icon className="h-5 w-5" />
                     </div>
                     <div className="flex flex-wrap gap-1.5 justify-end">
-                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                        {rec.modality.replace('_', ' ')}
-                      </span>
-                      <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          rec.review_status === 'verified'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-amber-50 text-amber-800 border border-amber-200'
-                        }`}
-                      >
-                        {rec.review_status === 'verified' ? (
+                      <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full ${statusClass}`}>
+                        {['queued', 'processing'].includes(procStatus) ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : procStatus === 'completed' ? (
                           <CheckCircle2 className="h-3 w-3" />
                         ) : (
-                          <Clock className="h-3 w-3" />
+                          <AlertTriangle className="h-3 w-3" />
                         )}
-                        {rec.review_status === 'verified' ? 'Verified' : 'Pending Review'}
+                        {statusLabel}
                       </span>
+                      {procStatus === 'completed' && (
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            rec.review_status === 'verified'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200'
+                          }`}
+                        >
+                          {rec.review_status === 'verified' ? 'Verified' : 'Verify Fields'}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -304,8 +442,18 @@ export default function RecordsPage() {
                     {rec.record_date} • {rec.hospital_or_lab || 'Uploaded File'}
                   </p>
                   <p className="text-xs text-slate-600 mt-2.5 line-clamp-2 leading-relaxed">
-                    {rec.ai_summary?.overview || rec.raw_text || 'Ready for inspection.'}
+                    {['needs_review', 'failed'].includes(procStatus)
+                      ? rec.error_message || rec.status_message || 'Document could not be read reliably.'
+                      : ['queued', 'processing'].includes(procStatus)
+                      ? rec.status_message || 'Processing document...'
+                      : rec.ai_summary?.overview || rec.raw_text || 'Ready for inspection.'}
                   </p>
+
+                  {rec.patient_name_warning && (
+                    <p className="mt-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
+                      {rec.patient_name_warning}
+                    </p>
+                  )}
                 </div>
 
                 <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
@@ -315,19 +463,37 @@ export default function RecordsPage() {
                   </div>
 
                   <div className="flex items-center gap-1.5">
+                    {['needs_review', 'failed'].includes(procStatus) && (
+                      <>
+                        <button
+                          onClick={() => handleReprocess(rec)}
+                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-semibold cursor-pointer"
+                          title="Retry Extraction"
+                        >
+                          <RefreshCw className="h-3 w-3" /> Retry
+                        </button>
+                        <button
+                          onClick={() => setShowUpload(true)}
+                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                          title="Re-upload clearer file"
+                        >
+                          Re-upload
+                        </button>
+                      </>
+                    )}
                     <button
                       onClick={() => setViewingRecord(rec)}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
                     >
                       <Eye className="h-3.5 w-3.5" /> Open
                     </button>
-                    <a
-                      href={getRecordFileUrl(rec.id, true)}
-                      className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+                    <button
+                      onClick={() => handleDownload(rec)}
+                      className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
                       title="Download"
                     >
                       <Download className="h-3.5 w-3.5" />
-                    </a>
+                    </button>
                     <button
                       onClick={() => handleDelete(rec)}
                       className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-500 hover:text-rose-700 cursor-pointer"
@@ -348,7 +514,7 @@ export default function RecordsPage() {
         recordsList={records}
         onClose={() => setViewingRecord(null)}
         onSelectRecord={setViewingRecord}
-        onUpdated={loadRecords}
+        onUpdated={() => loadRecords(true)}
       />
     </div>
   );

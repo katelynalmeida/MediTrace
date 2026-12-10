@@ -17,13 +17,14 @@ import DocumentViewerModal from '../components/DocumentViewerModal';
 import { useAuth } from '../context/AuthContext';
 
 export default function PatientsPage() {
-  const { user, selectedPatientId, setSelectedPatientId, addToast } = useAuth();
+  const { user, selectedPatientId, setSelectedPatientId, addToast, dataVersion } = useAuth();
   const isDoctor = user?.role === 'doctor';
 
   const [patients, setPatients] = useState([]);
   const [search, setSearch] = useState('');
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [viewingRecord, setViewingRecord] = useState(null);
 
   // Modals
@@ -53,6 +54,7 @@ export default function PatientsPage() {
   });
 
   const loadPatients = async (q = '') => {
+    setLoadError('');
     try {
       const res = await apiRequest(`/patients${q ? `?search=${encodeURIComponent(q)}` : ''}`);
       const list = res.patients || [];
@@ -71,6 +73,7 @@ export default function PatientsPage() {
         setDetail(null);
       }
     } catch (err) {
+      setLoadError(err.message);
       addToast(err.message, 'error');
     } finally {
       setLoading(false);
@@ -79,7 +82,7 @@ export default function PatientsPage() {
 
   useEffect(() => {
     loadPatients(search);
-  }, []);
+  }, [dataVersion]);
 
   const handleSelectPatient = async (pid) => {
     setSelectedPatientId(pid);
@@ -267,11 +270,6 @@ export default function PatientsPage() {
                         <span className="text-xs font-mono px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
                           {pat.patient_code}
                         </span>
-                        {pat.is_sample_demo && (
-                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                            Synthetic Demo Profile
-                          </span>
-                        )}
                       </div>
                       <p className="text-xs text-slate-500 mt-1">
                         Age {pat.age} • {pat.gender} • Blood Group {pat.blood_group} •{' '}

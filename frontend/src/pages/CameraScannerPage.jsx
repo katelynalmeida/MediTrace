@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
+  Check,
   CheckCircle2,
   Crop,
   FileUp,
@@ -13,21 +14,22 @@ import {
   Sparkles,
   Square,
   SwitchCamera,
+  Trash2,
   UploadCloud,
 } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, getRecordStatus, reprocessRecord } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 const PIPELINE_STEPS = [
   'Image captured',
-  'Enhancing document',
-  'Extracting text (OCR)',
-  'Organizing medical information',
-  'Processing completed',
+  'Queued for processing',
+  'Reading document (OCR)',
+  'Extracting clinical fields',
+  'Completed',
 ];
 
 export default function CameraScannerPage() {
-  const { user, selectedPatientId, addToast } = useAuth();
+  const { user, selectedPatientId, addToast, invalidateData } = useAuth();
   const isDoctor = user?.role === 'doctor';
 
   const videoRef = useRef(null);
@@ -62,6 +64,13 @@ export default function CameraScannerPage() {
   const [editableText, setEditableText] = useState('');
   const [entities, setEntities] = useState([]);
   const [savingVerified, setSavingVerified] = useState(false);
+  const pollTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+    };
+  }, []);
 
   const stopCamera = () => {
     if (streamRef.current) {
@@ -212,9 +221,6 @@ export default function CameraScannerPage() {
 
     try {
       setPipelineStep(1);
-      await new Promise((r) => setTimeout(r, 400));
-      setPipelineStep(2);
-
       const blob = await (await fetch(processedDataUrl)).blob();
       const file = new File([blob], `scan_${captureMode}_${Date.now()}.png`, { type: 'image/png' });
 
@@ -227,18 +233,71 @@ export default function CameraScannerPage() {
       fd.append('hospital_or_lab', hospital.trim() || 'Camera Scan Capture');
       fd.append('run_ai', 'true');
 
-      setPipelineStep(3);
       const res = await apiRequest('/records/upload', { method: 'POST', body: fd });
-      setPipelineStep(4);
+      const queuedRec = res.record;
+      setUploadedRecord(queuedRec);
+      setEditableText('');
+      setEntities([]);
+      setPipelineStep(2);
 
-      const rec = res.record;
-      setUploadedRecord(rec);
-      setEditableText(rec.raw_text || '');
-      setEntities(rec.extracted_entities || []);
-      addToast('Document scanned, OCR extracted & indexed!', 'success');
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+      pollTimerRef.current = setInterval(async () => {
+        try {
+          const st = await getRecordStatus(queuedRec.id);
+          if (st.processing_status === 'processing') setPipelineStep(3);
+          if (['completed', 'needs_review', 'failed'].includes(st.processing_status)) {
+            clearInterval(pollTimerRef.current);
+            pollTimerRef.current = null;
+            const fullRes = await apiRequest(`/records/${queuedRec.id}`);
+            const fullRec = fullRes.record;
+            setUploadedRecord(fullRec);
+            setEditableText(fullRec.raw_text || '');
+            setEntities(fullRec.extracted_entities || []);
+            setPipelineStep(st.processing_status === 'completed' ? 4 : -1);
+            invalidateData();
+            if (st.processing_status === 'completed') {
+              addToast('Document scanned, OCR extracted & indexed!', 'success');
+            } else {
+              addToast(fullRec.error_message || 'Document needs manual review.', 'error');
+            }
+          }
+        } catch {
+          // ignore transient poll errors
+        }
+      }, 2000);
     } catch (err) {
       addToast(err.message, 'error');
       setPipelineStep(-1);
+    }
+  };
+
+  const handleRetryScan = async () => {
+    if (!uploadedRecord) return;
+    try {
+      await reprocessRecord(uploadedRecord.id);
+      setUploadedRecord((prev) => ({
+        ...prev,
+        processing_status: 'queued',
+        error_message: '',
+        status_message: 'Re-queued for OCR extraction...',
+      }));
+      setPipelineStep(2);
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+      pollTimerRef.current = setInterval(async () => {
+        const st = await getRecordStatus(uploadedRecord.id);
+        if (['completed', 'needs_review', 'failed'].includes(st.processing_status)) {
+          clearInterval(pollTimerRef.current);
+          pollTimerRef.current = null;
+          const fullRes = await apiRequest(`/records/${uploadedRecord.id}`);
+          setUploadedRecord(fullRes.record);
+          setEditableText(fullRes.record.raw_text || '');
+          setEntities(fullRes.record.extracted_entities || []);
+          setPipelineStep(st.processing_status === 'completed' ? 4 : -1);
+          invalidateData();
+        }
+      }, 2000);
+    } catch (err) {
+      addToast(err.message, 'error');
     }
   };
 
@@ -251,11 +310,17 @@ export default function CameraScannerPage() {
         body: JSON.stringify({
           record_id: uploadedRecord.id,
           raw_text: editableText,
-          entities: entities.map((e) => ({ ...e, verified_by_user: true })),
+          entities: entities.map((e) => ({
+            ...e,
+            verified_by_user: true,
+            action: e.verified_by_user ? 'confirm' : 'edit',
+          })),
           review_status: 'verified',
         }),
       });
       setUploadedRecord(res.record);
+      setEntities(res.record.extracted_entities || []);
+      invalidateData();
       addToast('Verified extracted fields saved to patient medical record.', 'success');
     } catch (err) {
       addToast(err.message, 'error');
@@ -616,17 +681,38 @@ export default function CameraScannerPage() {
           {/* OCR Extraction Verification Panel */}
           {uploadedRecord && (
             <div className="rounded-2xl bg-white border border-teal-200 p-5 shadow-sm space-y-4 animate-fade-in">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
                   <Sparkles className="h-4.5 w-4.5 text-teal-600" />
                   <h2 className="font-display font-bold text-base text-slate-900">
                     2. Verify Extracted Information
                   </h2>
                 </div>
-                <span className="text-[11px] font-semibold text-slate-500">
-                  Engine: {uploadedRecord.ocr_engine}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 capitalize">
+                    {uploadedRecord.processing_status?.replace('_', ' ')}
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    Engine: {uploadedRecord.ocr_engine}
+                  </span>
+                </div>
               </div>
+
+              {['needs_review', 'failed'].includes(uploadedRecord.processing_status) && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-900 flex items-center justify-between gap-3">
+                  <span>
+                    {uploadedRecord.error_message ||
+                      uploadedRecord.status_message ||
+                      'Document could not be read reliably.'}
+                  </span>
+                  <button
+                    onClick={handleRetryScan}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" /> Retry
+                  </button>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -645,30 +731,63 @@ export default function CameraScannerPage() {
                   <p className="text-xs font-semibold text-slate-600">
                     Detected Medical Entities ({entities.length})
                   </p>
-                  <div className="max-h-44 overflow-y-auto space-y-1.5">
+                  <div className="max-h-56 overflow-y-auto space-y-2">
                     {entities.map((ent, idx) => (
-                      <div key={idx} className="grid grid-cols-12 gap-1.5 items-center text-xs">
-                        <span className="col-span-3 px-2 py-1 rounded bg-slate-100 text-slate-600 truncate">
-                          {ent.entity_type}
-                        </span>
-                        <input
-                          value={ent.entity_name}
-                          onChange={(e) => {
-                            const copy = [...entities];
-                            copy[idx] = { ...copy[idx], entity_name: e.target.value };
-                            setEntities(copy);
-                          }}
-                          className="col-span-5 rounded border border-slate-200 px-2 py-1"
-                        />
-                        <input
-                          value={ent.entity_value}
-                          onChange={(e) => {
-                            const copy = [...entities];
-                            copy[idx] = { ...copy[idx], entity_value: e.target.value };
-                            setEntities(copy);
-                          }}
-                          className="col-span-4 rounded border border-slate-200 px-2 py-1"
-                        />
+                      <div key={idx} className="rounded-xl border border-slate-200 p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                            {ent.entity_type}
+                          </span>
+                          {ent.verified_by_user ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              Verified
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                              AI-extracted, please verify
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-12 gap-1.5 items-center text-xs">
+                          <input
+                            value={ent.entity_name}
+                            onChange={(e) => {
+                              const copy = [...entities];
+                              copy[idx] = { ...copy[idx], entity_name: e.target.value };
+                              setEntities(copy);
+                            }}
+                            className="col-span-5 rounded border border-slate-200 px-2 py-1"
+                          />
+                          <input
+                            value={ent.entity_value}
+                            onChange={(e) => {
+                              const copy = [...entities];
+                              copy[idx] = { ...copy[idx], entity_value: e.target.value };
+                              setEntities(copy);
+                            }}
+                            className="col-span-4 rounded border border-slate-200 px-2 py-1"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const copy = [...entities];
+                              copy[idx] = { ...copy[idx], verified_by_user: true };
+                              setEntities(copy);
+                            }}
+                            className="col-span-1 p-1.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 flex justify-center cursor-pointer"
+                            title="Confirm"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEntities(entities.filter((_, i) => i !== idx))}
+                            className="col-span-2 p-1.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 flex justify-center cursor-pointer"
+                            title="Reject"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>

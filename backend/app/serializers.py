@@ -78,7 +78,6 @@ def serialize_patient(patient: Patient, include_user: bool = True) -> Dict[str, 
         "chronic_conditions": safe_json_loads(patient.chronic_conditions_json, []),
         "emergency_contact": patient.emergency_contact,
         "address": patient.address,
-        "is_sample_demo": patient.is_sample_demo,
         "created_at": patient.created_at.isoformat() if patient.created_at else None,
     }
     if include_user and patient.user:
@@ -93,11 +92,13 @@ def serialize_entity(entity: ExtractedEntity) -> Dict[str, Any]:
     return {
         "id": entity.id,
         "record_id": entity.record_id,
+        "source_record_id": entity.record_id,
         "entity_type": entity.entity_type,
         "entity_name": entity.entity_name,
         "entity_value": entity.entity_value,
         "unit": entity.unit,
         "reference_range": entity.reference_range,
+        "page_number": getattr(entity, "page_number", 1) or 1,
         "confidence": entity.confidence,
         "verified_by_user": entity.verified_by_user,
     }
@@ -116,7 +117,6 @@ def serialize_summary(summary: Optional[AISummary]) -> Optional[Dict[str, Any]]:
         "professional_review_notes": summary.professional_review_notes,
         "patient_friendly_explanation": summary.patient_friendly_explanation,
         "model_used": summary.model_used,
-        "is_demo_mode": summary.is_demo_mode,
         "disclaimer": summary.disclaimer,
         "created_at": summary.created_at.isoformat() if summary.created_at else None,
         "updated_at": summary.updated_at.isoformat() if summary.updated_at else None,
@@ -143,9 +143,12 @@ def serialize_record(record: MedicalRecord, include_details: bool = False) -> Di
         "mime_type": record.mime_type,
         "processing_status": record.processing_status,
         "review_status": record.review_status,
+        "status_message": getattr(record, "status_message", "") or "",
+        "error_message": getattr(record, "error_message", "") or "",
+        "file_hash": getattr(record, "file_hash", None),
+        "patient_name_warning": getattr(record, "patient_name_warning", "") or "",
         "ocr_confidence": record.ocr_confidence,
         "ocr_engine": record.ocr_engine,
-        "is_sample_demo": record.is_sample_demo,
         "has_summary": record.ai_summary is not None,
         "entity_count": len(record.extracted_entities),
         "created_at": record.created_at.isoformat() if record.created_at else None,
@@ -171,7 +174,6 @@ def serialize_measurement(m: MedicalMeasurement) -> Dict[str, Any]:
         "source": m.source,
         "recorded_at": m.recorded_at,
         "notes": m.notes,
-        "is_sample_demo": m.is_sample_demo,
     }
 
 
@@ -190,7 +192,6 @@ def serialize_prescription(p: Prescription) -> Dict[str, Any]:
         "hospital_name": p.hospital_name,
         "instructions": p.instructions,
         "status": p.status,
-        "is_sample_demo": p.is_sample_demo,
     }
 
 

@@ -22,7 +22,7 @@ import { useAuth } from '../context/AuthContext';
 import MediTraceLogo from './MediTraceLogo';
 
 export default function Layout() {
-  const { user, logout, selectedPatientId, setSelectedPatientId } = useAuth();
+  const { user, logout, selectedPatientId, setSelectedPatientId, dataVersion } = useAuth();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -64,7 +64,7 @@ export default function Layout() {
       active = false;
       clearInterval(timer);
     };
-  }, [user, selectedPatientId, setSelectedPatientId]);
+  }, [user, selectedPatientId, setSelectedPatientId, dataVersion]);
 
   const isDoctor = user?.role === 'doctor';
 
@@ -209,8 +209,6 @@ export default function Layout() {
             <div className="hidden sm:flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200/70">
               <Activity className="h-3.5 w-3.5 text-teal-600" />
               <span>{isDoctor ? 'Clinician Portal' : 'Patient Portal'}</span>
-              <span className="text-teal-400">•</span>
-              <span className="text-slate-600">Local Demo Mode</span>
             </div>
           </div>
 

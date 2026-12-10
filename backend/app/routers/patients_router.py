@@ -286,7 +286,7 @@ def get_patient_timeline(
                 else (r.raw_text[:180] if r.raw_text else f"{r.document_type.upper()} document uploaded.")
             ),
             "review_status": r.review_status,
-            "is_sample_demo": r.is_sample_demo,
+            "processing_status": r.processing_status,
         })
 
     prescriptions = db.query(Prescription).filter(Prescription.patient_id == patient.id).all()
@@ -301,7 +301,6 @@ def get_patient_timeline(
             "hospital_or_lab": rx.hospital_name or rx.prescribing_doctor or "Clinic",
             "description": f"{rx.frequency} • Duration: {rx.duration}. {rx.instructions}".strip(),
             "review_status": rx.status,
-            "is_sample_demo": rx.is_sample_demo,
         })
 
     notes = db.query(ClinicalNote).filter(ClinicalNote.patient_id == patient.id).all()
@@ -318,7 +317,6 @@ def get_patient_timeline(
             "hospital_or_lab": f"{doc_name} • {doc_hosp}",
             "description": n.content,
             "review_status": "verified",
-            "is_sample_demo": False,
         })
 
     measurements = db.query(MedicalMeasurement).filter(MedicalMeasurement.patient_id == patient.id).all()
@@ -338,7 +336,6 @@ def get_patient_timeline(
             "hospital_or_lab": m.source.replace("_", " ").title(),
             "description": m.notes or "Recorded biometric measurement.",
             "review_status": "verified",
-            "is_sample_demo": m.is_sample_demo,
         })
 
     # Apply filters

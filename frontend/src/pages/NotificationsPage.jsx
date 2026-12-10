@@ -5,19 +5,22 @@ import DocumentViewerModal from '../components/DocumentViewerModal';
 import { useAuth } from '../context/AuthContext';
 
 export default function NotificationsPage() {
-  const { addToast } = useAuth();
+  const { addToast, dataVersion } = useAuth();
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [viewingRecord, setViewingRecord] = useState(null);
 
   const loadNotifications = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const res = await apiRequest('/notifications');
       setNotifications(res.notifications || []);
       setUnreadCount(res.unread_count || 0);
     } catch (err) {
+      setLoadError(err.message);
       addToast(err.message, 'error');
     } finally {
       setLoading(false);
@@ -26,7 +29,7 @@ export default function NotificationsPage() {
 
   useEffect(() => {
     loadNotifications();
-  }, []);
+  }, [dataVersion]);
 
   const markRead = async (id) => {
     try {
@@ -84,6 +87,13 @@ export default function NotificationsPage() {
           {[1, 2, 3].map((i) => (
             <div key={i} className="h-20 rounded-2xl bg-white border border-slate-200 animate-pulse" />
           ))}
+        </div>
+      ) : loadError ? (
+        <div className="rounded-2xl bg-rose-50 border border-rose-200 p-8 text-center space-y-2">
+          <p className="text-sm font-semibold text-rose-800">{loadError}</p>
+          <button onClick={loadNotifications} className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold cursor-pointer">
+            Retry
+          </button>
         </div>
       ) : notifications.length === 0 ? (
         <div className="rounded-2xl bg-white border border-slate-200 p-12 text-center text-slate-500">

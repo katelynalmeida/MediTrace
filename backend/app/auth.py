@@ -1,8 +1,11 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
+import time
 from typing import Optional
 import bcrypt
 import jwt
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -34,16 +37,31 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
+def create_signed_file_params(
+    record_id: int,
+    user_id: int,
+    ttl_seconds: Optional[int] = None,
+) -> dict:
+    ttl = max(30, int(ttl_seconds or settings.SIGNED_URL_TTL_SECONDS))
+    exp = int(time.time()) + ttl
+    payload = f"{record_id}:{user_id}:{exp}".encode("utf-8")
+    sig = hmac.new(settings.SECRET_KEY.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    return {"uid": user_id, "exp": exp, "sig": sig}
+
+
+def verify_signed_file_params(record_id: int, uid: int, exp: int, sig: str) -> bool:
+    if not sig or exp < int(time.time()):
+        return False
+    payload = f"{record_id}:{uid}:{exp}".encode("utf-8")
+    expected = hmac.new(settings.SECRET_KEY.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, sig)
+
+
 def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    request: Request = None,
     db: Session = Depends(get_db),
 ) -> User:
-    token = None
-    if credentials and credentials.credentials:
-        token = credentials.credentials
-    elif request is not None:
-        token = request.query_params.get("token")
+    token = credentials.credentials if credentials and credentials.credentials else None
 
     if not token:
         raise HTTPException(

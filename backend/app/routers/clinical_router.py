@@ -499,7 +499,7 @@ def get_dashboard_overview(
 
     latest_bp = next((m for m in measurements if m.measurement_type == "blood_pressure"), None)
     latest_hr = next((m for m in measurements if m.measurement_type == "heart_rate"), None)
-    latest_glucose = next((m for m in measurements if m.measurement_type == "blood_glucose"), None)
+    latest_glucose = next((m for m in measurements if m.measurement_type in {"blood_glucose", "glucose"}), None)
 
     return {
         "role": "patient",
@@ -537,12 +537,19 @@ def get_audit_logs(
             .all()
         )
     else:
-        logs = (
-            db.query(AuditLog)
-            .order_by(AuditLog.created_at.desc())
-            .limit(40)
+        doc = current_user.doctor_profile
+        allowed_ids = [
+            p.patient_id
+            for p in db.query(RecordPermission)
+            .filter(RecordPermission.doctor_id == doc.id, RecordPermission.status == "active")
             .all()
-        )
+        ] if doc else []
+        query = db.query(AuditLog).filter(AuditLog.user_id == current_user.id)
+        if allowed_ids:
+            query = db.query(AuditLog).filter(
+                (AuditLog.user_id == current_user.id) | (AuditLog.patient_id.in_(allowed_ids))
+            )
+        logs = query.order_by(AuditLog.created_at.desc()).limit(40).all()
 
     return {
         "audit_logs": [

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Area,
   AreaChart,
@@ -13,18 +14,20 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Activity, Droplets, HeartPulse, Info, Plus, X } from 'lucide-react';
+import { Activity, Droplets, HeartPulse, Plus, Upload, X } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 export default function AnalyticsPage() {
-  const { user, selectedPatientId, addToast } = useAuth();
+  const { user, selectedPatientId, addToast, dataVersion, invalidateData } = useAuth();
+  const navigate = useNavigate();
   const isDoctor = user?.role === 'doctor';
   const targetPatientId = isDoctor ? selectedPatientId : user?.patient_profile?.id;
 
   const [measurements, setMeasurements] = useState([]);
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [filterType, setFilterType] = useState('all');
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState({
@@ -43,6 +46,7 @@ export default function AnalyticsPage() {
       return;
     }
     setLoading(true);
+    setLoadError('');
     try {
       const [mRes, rRes] = await Promise.all([
         apiRequest(`/measurements/${targetPatientId}`),
@@ -51,6 +55,7 @@ export default function AnalyticsPage() {
       setMeasurements(mRes.measurements || []);
       setRecords(rRes.records || []);
     } catch (err) {
+      setLoadError(err.message);
       addToast(err.message, 'error');
     } finally {
       setLoading(false);
@@ -59,7 +64,7 @@ export default function AnalyticsPage() {
 
   useEffect(() => {
     loadAnalytics();
-  }, [targetPatientId]);
+  }, [targetPatientId, dataVersion]);
 
   const handleAddMeasurement = async (e) => {
     e.preventDefault();
@@ -88,6 +93,7 @@ export default function AnalyticsPage() {
       });
       addToast('Measurement saved to analytics.', 'success');
       setShowAdd(false);
+      invalidateData();
       loadAnalytics();
     } catch (err) {
       addToast(err.message, 'error');
@@ -100,7 +106,7 @@ export default function AnalyticsPage() {
       date: m.recorded_at,
       systolic: m.systolic,
       diastolic: m.diastolic,
-      source: m.is_sample_demo ? 'Sample Demo' : 'Recorded',
+      source: m.source === 'ocr_extracted' ? 'Extracted from record' : 'Recorded',
     }));
 
   const hrData = measurements
@@ -108,16 +114,24 @@ export default function AnalyticsPage() {
     .map((m) => ({
       date: m.recorded_at,
       value: m.value,
-      source: m.is_sample_demo ? 'Sample Demo' : 'Recorded',
+      source: m.source === 'ocr_extracted' ? 'Extracted from record' : 'Recorded',
     }));
 
   const glucoseData = measurements
-    .filter((m) => m.measurement_type === 'blood_glucose')
+    .filter((m) => m.measurement_type === 'blood_glucose' || m.measurement_type === 'glucose')
     .map((m) => ({
       date: m.recorded_at,
       value: m.value,
-      source: m.is_sample_demo ? 'Sample Demo' : 'Recorded',
+      source: m.source === 'ocr_extracted' ? 'Extracted from record' : 'Recorded',
     }));
+
+  const otherLabTypes = Array.from(
+    new Set(
+      measurements
+        .map((m) => m.measurement_type)
+        .filter((t) => !['blood_pressure', 'heart_rate', 'blood_glucose', 'glucose'].includes(t))
+    )
+  );
 
   // Record uploads grouped by category
   const categoryCounts = Object.entries(
@@ -127,8 +141,6 @@ export default function AnalyticsPage() {
       return acc;
     }, {})
   ).map(([category, count]) => ({ category, count }));
-
-  const hasDemoOnly = measurements.some((m) => m.is_sample_demo);
 
   const latestVsPrev = (arr, formatter) => {
     if (!arr.length) return { latest: '—', prev: '—', date: 'No data' };
@@ -176,13 +188,12 @@ export default function AnalyticsPage() {
         </div>
       </div>
 
-      {hasDemoOnly && (
-        <div className="rounded-xl bg-blue-50 border border-blue-200 px-4 py-2.5 text-xs text-blue-900 flex items-center gap-2">
-          <Info className="h-4 w-4 text-blue-600 shrink-0" />
-          <span>
-            Charts include clearly labeled <strong>Synthetic Sample Demonstration Data</strong>{' '}
-            alongside any newly recorded patient measurements.
-          </span>
+      {loadError && (
+        <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs text-rose-800 flex items-center justify-between">
+          <span>{loadError}</span>
+          <button onClick={loadAnalytics} className="font-semibold underline cursor-pointer">
+            Retry
+          </button>
         </div>
       )}
 
@@ -212,6 +223,32 @@ export default function AnalyticsPage() {
 
       {loading ? (
         <div className="h-72 rounded-2xl bg-white border border-slate-200 animate-pulse" />
+      ) : measurements.length === 0 && records.length === 0 ? (
+        <div className="rounded-2xl bg-white border border-slate-200 p-12 text-center space-y-3">
+          <Activity className="h-10 w-10 text-slate-300 mx-auto" />
+          <p className="font-semibold text-slate-800">
+            No records yet. Upload your first report
+          </p>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            Analytics charts automatically populate from real lab values and vitals extracted from uploaded reports, or measurements you log manually.
+          </p>
+          <div className="flex items-center justify-center gap-2.5">
+            {!isDoctor && (
+              <button
+                onClick={() => navigate('/app/records')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Upload className="h-3.5 w-3.5" /> Upload First Report
+              </button>
+            )}
+            <button
+              onClick={() => setShowAdd(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" /> Log Measurement
+            </button>
+          </div>
+        </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {(filterType === 'all' || filterType === 'blood_pressure') && (
@@ -300,6 +337,43 @@ export default function AnalyticsPage() {
               </div>
             </div>
           )}
+
+          {otherLabTypes.map((labType) => {
+            const series = measurements
+              .filter((m) => m.measurement_type === labType && m.value !== null)
+              .map((m) => ({
+                date: m.recorded_at,
+                value: m.value,
+                unit: m.unit,
+              }));
+            if (!series.length) return null;
+            const unitLabel = series[series.length - 1]?.unit || '';
+            return (
+              <div key={labType} className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs">
+                <h3 className="font-display font-bold text-base text-slate-900 mb-4 capitalize">
+                  {labType.replace(/_/g, ' ')} {unitLabel ? `(${unitLabel})` : ''}
+                </h3>
+                <div className="h-64">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={series}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                      <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                      <YAxis tick={{ fontSize: 11 }} />
+                      <Tooltip />
+                      <Line
+                        type="monotone"
+                        dataKey="value"
+                        name={labType.replace(/_/g, ' ')}
+                        stroke="#7c3aed"
+                        strokeWidth={2.5}
+                        dot={{ r: 4 }}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            );
+          })}
 
           {filterType === 'all' && (
             <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs">

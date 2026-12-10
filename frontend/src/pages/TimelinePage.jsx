@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Activity,
   Building2,
@@ -9,19 +10,22 @@ import {
   Filter,
   Pill,
   Stethoscope,
+  Upload,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import DocumentViewerModal from '../components/DocumentViewerModal';
 import { useAuth } from '../context/AuthContext';
 
 export default function TimelinePage() {
-  const { user, selectedPatientId, addToast } = useAuth();
+  const { user, selectedPatientId, addToast, dataVersion } = useAuth();
+  const navigate = useNavigate();
   const isDoctor = user?.role === 'doctor';
   const targetPatientId = isDoctor ? selectedPatientId : user?.patient_profile?.id;
 
   const [timeline, setTimeline] = useState([]);
   const [patient, setPatient] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [category, setCategory] = useState('all');
   const [hospital, setHospital] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -34,6 +38,7 @@ export default function TimelinePage() {
       return;
     }
     setLoading(true);
+    setLoadError('');
     try {
       const params = new URLSearchParams();
       if (category !== 'all') params.set('category', category);
@@ -44,6 +49,7 @@ export default function TimelinePage() {
       setTimeline(res.timeline || []);
       setPatient(res.patient);
     } catch (err) {
+      setLoadError(err.message);
       addToast(err.message, 'error');
     } finally {
       setLoading(false);
@@ -52,7 +58,7 @@ export default function TimelinePage() {
 
   useEffect(() => {
     loadTimeline();
-  }, [targetPatientId, category]);
+  }, [targetPatientId, category, dataVersion]);
 
   const handleOpenRecord = async (recordId) => {
     if (!recordId) return;
@@ -138,10 +144,32 @@ export default function TimelinePage() {
             <div key={i} className="h-28 rounded-2xl bg-white border border-slate-200 animate-pulse" />
           ))}
         </div>
+      ) : loadError ? (
+        <div className="rounded-2xl bg-rose-50 border border-rose-200 p-8 text-center space-y-3">
+          <p className="text-sm font-semibold text-rose-800">{loadError}</p>
+          <button
+            onClick={loadTimeline}
+            className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
       ) : timeline.length === 0 ? (
-        <div className="rounded-2xl bg-white border border-slate-200 p-12 text-center text-slate-500">
-          <Clock className="h-10 w-10 text-slate-300 mx-auto mb-2" />
-          No chronological events match the selected filters.
+        <div className="rounded-2xl bg-white border border-slate-200 p-12 text-center text-slate-500 space-y-3">
+          <Clock className="h-10 w-10 text-slate-300 mx-auto" />
+          <p className="font-semibold text-slate-700">
+            {category === 'all' && !hospital && !startDate && !endDate
+              ? 'No records yet. Upload your first report'
+              : 'No chronological events match the selected filters.'}
+          </p>
+          {!isDoctor && (
+            <button
+              onClick={() => navigate('/app/records')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+            >
+              <Upload className="h-3.5 w-3.5" /> Upload Medical Report
+            </button>
+          )}
         </div>
       ) : (
         <div className="relative pl-6 sm:pl-8 space-y-5 before:absolute before:left-3 sm:before:left-4 before:top-2 before:bottom-2 before:w-0.5 before:bg-gradient-to-b before:from-teal-500 before:via-blue-400 before:to-slate-200">
@@ -162,11 +190,6 @@ export default function TimelinePage() {
                       <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
                         {ev.type.replace('_', ' ')}
                       </span>
-                      {ev.is_sample_demo && (
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">
-                          Demo Data
-                        </span>
-                      )}
                     </div>
 
                     {ev.record_id && (

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React from 'react';
+import { Link } from 'react-router-dom';
 import {
   Activity,
   ArrowRight,
@@ -19,25 +19,7 @@ import MediTraceLogo from '../components/MediTraceLogo';
 import { useAuth } from '../context/AuthContext';
 
 export default function LandingPage() {
-  const { user, login, addToast } = useAuth();
-  const navigate = useNavigate();
-  const [demoLoading, setDemoLoading] = useState(null);
-
-  const handleQuickDemo = async (role) => {
-    setDemoLoading(role);
-    try {
-      if (role === 'doctor') {
-        await login('dr.sharma@meditrace.demo', 'Doctor@123');
-      } else {
-        await login('arjun.mehta@meditrace.demo', 'Patient@123');
-      }
-      navigate('/app/dashboard');
-    } catch (err) {
-      addToast(err.message, 'error');
-    } finally {
-      setDemoLoading(null);
-    }
-  };
+  const { user } = useAuth();
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-50 via-blue-50/40 to-white text-slate-900">
@@ -113,27 +95,23 @@ export default function LandingPage() {
 
             {/* Primary Access Buttons */}
             <div className="flex flex-wrap gap-3.5 pt-1">
-              <button
-                onClick={() => handleQuickDemo('doctor')}
-                disabled={demoLoading !== null}
-                className="inline-flex items-center gap-2.5 px-5 py-3.5 rounded-xl bg-gradient-to-r from-slate-900 to-blue-950 hover:from-slate-800 hover:to-blue-900 text-white font-semibold text-sm shadow-lg shadow-slate-900/15 transition-all cursor-pointer"
+              <Link
+                to="/auth?role=doctor"
+                className="inline-flex items-center gap-2.5 px-5 py-3.5 rounded-xl bg-gradient-to-r from-slate-900 to-blue-950 hover:from-slate-800 hover:to-blue-900 text-white font-semibold text-sm shadow-lg shadow-slate-900/15 transition-all"
               >
                 <Stethoscope className="h-4.5 w-4.5 text-teal-400" />
-                <span>
-                  {demoLoading === 'doctor' ? 'Signing in...' : 'Launch Doctor Demo Portal'}
-                </span>
-              </button>
+                <span>Sign In as Clinician</span>
+                <ArrowRight className="h-4 w-4" />
+              </Link>
 
-              <button
-                onClick={() => handleQuickDemo('patient')}
-                disabled={demoLoading !== null}
-                className="inline-flex items-center gap-2.5 px-5 py-3.5 rounded-xl bg-white hover:bg-teal-50 text-slate-900 border border-slate-200 hover:border-teal-300 font-semibold text-sm shadow-sm transition-all cursor-pointer"
+              <Link
+                to="/auth?role=patient"
+                className="inline-flex items-center gap-2.5 px-5 py-3.5 rounded-xl bg-white hover:bg-teal-50 text-slate-900 border border-slate-200 hover:border-teal-300 font-semibold text-sm shadow-sm transition-all"
               >
                 <User className="h-4.5 w-4.5 text-teal-600" />
-                <span>
-                  {demoLoading === 'patient' ? 'Signing in...' : 'Launch Patient Demo Portal'}
-                </span>
-              </button>
+                <span>Patient Sign In / Register</span>
+                <ArrowRight className="h-4 w-4" />
+              </Link>
             </div>
 
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 text-xs text-slate-500">
@@ -149,7 +127,7 @@ export default function LandingPage() {
             </div>
           </div>
 
-          {/* Healthcare Platform Illustration Card */}
+          {/* Healthcare Platform Capability Card */}
           <div className="lg:col-span-6">
             <div className="relative rounded-3xl bg-white border border-slate-200/90 shadow-2xl shadow-blue-950/10 p-6 sm:p-8">
               <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
@@ -159,36 +137,35 @@ export default function LandingPage() {
                   </div>
                   <div>
                     <p className="text-sm font-bold text-slate-900">
-                      Arjun Mehta • <span className="text-teal-700 font-mono">MT-PT-1001</span>
+                      Patient Record Intelligence Workspace
                     </p>
                     <p className="text-xs text-slate-500">
-                      Chronological Multimodal Clinical Intelligence
+                      Chronological Multimodal Clinical Organization
                     </p>
                   </div>
                 </div>
                 <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold border border-emerald-200">
-                  Consent Active
+                  Consent-Gated
                 </span>
               </div>
 
-              {/* Simulated Interactive Pipeline Visual */}
               <div className="grid grid-cols-2 gap-3 mb-4">
                 <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Blood Pressure Trend
+                    Structured Extraction
                   </p>
-                  <p className="text-xl font-bold text-slate-900 mt-1">128 / 80 mmHg</p>
-                  <p className="text-xs text-emerald-600 font-medium mt-0.5">
-                    Improved from 144/92 (Aug)
+                  <p className="text-base font-bold text-slate-900 mt-1">Labs, Vitals & Meds</p>
+                  <p className="text-xs text-teal-700 font-medium mt-0.5">
+                    Verified per source field
                   </p>
                 </div>
                 <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Latest HbA1c
+                    Document Pipeline
                   </p>
-                  <p className="text-xl font-bold text-slate-900 mt-1">6.9%</p>
-                  <p className="text-xs text-teal-700 font-medium mt-0.5">
-                    OCR Verified • Apollo Labs
+                  <p className="text-base font-bold text-slate-900 mt-1">PDF, Image & CSV</p>
+                  <p className="text-xs text-slate-600 font-medium mt-0.5">
+                    OCR + source text check
                   </p>
                 </div>
               </div>
@@ -196,16 +173,16 @@ export default function LandingPage() {
               <div className="rounded-2xl bg-gradient-to-r from-slate-900 to-blue-950 text-white p-4 space-y-2.5">
                 <div className="flex items-center justify-between text-xs text-teal-300 font-semibold">
                   <span className="inline-flex items-center gap-1.5">
-                    <Bot className="h-4 w-4" /> RAG Assistant Synthesis
+                    <Bot className="h-4 w-4" /> Grounded RAG Assistant
                   </span>
                   <span className="px-2 py-0.5 rounded bg-white/10 text-[10px]">
-                    3 Sources Grounded
+                    Record Citations
                   </span>
                 </div>
                 <p className="text-xs text-slate-200 leading-relaxed">
-                  “Patient is prescribed Metformin 500mg BD, Amlodipine 5mg OD, and Atorvastatin
-                  10mg HS. Fasting glucose improved from 156 mg/dL to 126 mg/dL across recent
-                  records.”
+                  Answers questions exclusively from your uploaded medical records and recorded
+                  measurements, returning document and page citations or clearly stating when data
+                  is absent.
                 </p>
                 <p className="text-[10px] text-slate-400 border-t border-white/10 pt-2">
                   Clinical support tool — verify against original reports before medical decisions.
@@ -253,7 +230,7 @@ export default function LandingPage() {
               {
                 icon: TrendingUp,
                 title: 'Longitudinal Health Analytics',
-                desc: 'Interactive Recharts visualizations for blood pressure, heart rate, and blood glucose with clear sample-vs-actual data labeling.',
+                desc: 'Interactive Recharts visualizations for blood pressure, heart rate, blood glucose, and extracted lab biomarkers.',
               },
               {
                 icon: ShieldCheck,
@@ -354,8 +331,8 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
           <MediTraceLogo size={28} darkText={false} />
           <p className="text-center">
-            Academic AI & Data Science Showcase • Uses synthetic demonstration data only. Not a
-            substitute for licensed medical advice.
+            MediTrace organizes and explains your uploaded medical records. Not a substitute for
+            licensed medical advice or diagnosis.
           </p>
           <Link to="/auth" className="text-teal-400 hover:underline font-medium">
             Sign In / Register →

@@ -7,7 +7,12 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectedPatientId, setSelectedPatientId] = useState(null);
+  const [dataVersion, setDataVersion] = useState(0);
   const [toasts, setToasts] = useState([]);
+
+  const invalidateData = useCallback(() => {
+    setDataVersion((v) => v + 1);
+  }, []);
 
   const addToast = useCallback((message, type = 'info') => {
     const id = Date.now() + Math.random();
@@ -96,6 +101,8 @@ export function AuthProvider({ children }) {
         refreshMe,
         selectedPatientId,
         setSelectedPatientId,
+        dataVersion,
+        invalidateData,
         toasts,
         addToast,
         dismissToast,

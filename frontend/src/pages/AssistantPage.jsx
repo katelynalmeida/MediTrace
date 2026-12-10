@@ -166,16 +166,16 @@ export default function AssistantPage() {
                         Cited Source Records ({msg.sources.length})
                       </p>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {msg.sources.map((src) => (
+                        {msg.sources.map((src, sIdx) => (
                           <button
-                            key={src.record_id}
+                            key={`${src.record_id}-${src.page_number || 1}-${sIdx}`}
                             onClick={() => openSourceRecord(src.record_id)}
                             className="text-left rounded-xl bg-white hover:bg-teal-50 border border-slate-200 hover:border-teal-300 p-2.5 transition-colors cursor-pointer"
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 truncate">
                                 <FileText className="h-3.5 w-3.5 text-teal-600 shrink-0" />
-                                {src.title}
+                                {src.title} (p.{src.page_number || 1})
                               </span>
                               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-teal-50 text-teal-700">
                                 {Math.round((src.score || 0) * 100)}%

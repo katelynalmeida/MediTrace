@@ -23,18 +23,21 @@ import DocumentViewerModal from '../components/DocumentViewerModal';
 import { useAuth } from '../context/AuthContext';
 
 export default function DashboardPage() {
-  const { user, setSelectedPatientId, addToast } = useAuth();
+  const { user, setSelectedPatientId, addToast, dataVersion } = useAuth();
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [viewingRecord, setViewingRecord] = useState(null);
 
   const loadDashboard = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const res = await apiRequest('/dashboard/overview');
       setData(res);
     } catch (err) {
+      setLoadError(err.message);
       addToast(err.message, 'error');
     } finally {
       setLoading(false);
@@ -43,7 +46,21 @@ export default function DashboardPage() {
 
   useEffect(() => {
     loadDashboard();
-  }, []);
+  }, [dataVersion]);
+
+  if (loadError && !data && !loading) {
+    return (
+      <div className="rounded-2xl bg-rose-50 border border-rose-200 p-8 text-center space-y-3">
+        <p className="text-sm font-semibold text-rose-800">{loadError}</p>
+        <button
+          onClick={loadDashboard}
+          className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+        >
+          Retry Loading Dashboard
+        </button>
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -168,7 +185,16 @@ export default function DashboardPage() {
             </div>
 
             <div className="space-y-3">
-              {recentReports.map((rec) => (
+              {recentReports.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center space-y-2.5">
+                  <FileText className="h-8 w-8 text-slate-300 mx-auto" />
+                  <p className="text-sm font-semibold text-slate-700">No shared records yet</p>
+                  <p className="text-xs text-slate-500">
+                    Patient reports will appear here once a patient grants consent or uploads a document.
+                  </p>
+                </div>
+              ) : (
+                recentReports.map((rec) => (
                 <div
                   key={rec.id}
                   onClick={() => {
@@ -197,7 +223,7 @@ export default function DashboardPage() {
                   </div>
                   <span className="text-xs font-semibold text-teal-700 shrink-0">Open →</span>
                 </div>
-              ))}
+              )))}
             </div>
           </div>
 
@@ -208,7 +234,10 @@ export default function DashboardPage() {
                 Upcoming Appointments
               </h2>
               <div className="space-y-2.5">
-                {appointments.map((appt) => (
+                {appointments.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-3">No upcoming appointments scheduled.</p>
+                ) : (
+                  appointments.map((appt) => (
                   <div
                     key={appt.id}
                     onClick={() => {
@@ -224,7 +253,7 @@ export default function DashboardPage() {
                     <p className="text-sm font-medium text-slate-800 mt-0.5">{appt.title}</p>
                     <p className="text-xs text-slate-500 mt-0.5">{appt.location}</p>
                   </div>
-                ))}
+                )))}
               </div>
             </div>
 
@@ -233,7 +262,10 @@ export default function DashboardPage() {
                 Recent Patient & Record Activity
               </h2>
               <div className="space-y-2.5">
-                {activity.slice(0, 5).map((act) => (
+                {activity.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-3">No activity recorded yet.</p>
+                ) : (
+                  activity.slice(0, 5).map((act) => (
                   <div key={act.id} className="flex items-start gap-2.5 text-xs">
                     <div className="h-2 w-2 rounded-full bg-teal-500 mt-1.5 shrink-0" />
                     <div>
@@ -241,7 +273,7 @@ export default function DashboardPage() {
                       <p className="text-slate-400 text-[11px]">{act.action}</p>
                     </div>
                   </div>
-                ))}
+                )))}
               </div>
             </div>
           </div>
@@ -382,7 +414,34 @@ export default function DashboardPage() {
           </div>
 
           <div className="space-y-3">
-            {recentRecords.map((rec) => (
+            {recentRecords.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center space-y-3">
+                <FileText className="h-9 w-9 text-slate-300 mx-auto" />
+                <div>
+                  <p className="text-sm font-semibold text-slate-800">
+                    No records yet. Upload your first report
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Upload a PDF lab report, photo, or prescription to extract real clinical data and charts.
+                  </p>
+                </div>
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    onClick={() => navigate('/app/records')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Upload className="h-3.5 w-3.5" /> Upload First Report
+                  </button>
+                  <button
+                    onClick={() => navigate('/app/scanner')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer"
+                  >
+                    <Camera className="h-3.5 w-3.5" /> Scan Document
+                  </button>
+                </div>
+              </div>
+            ) : (
+              recentRecords.map((rec) => (
               <div
                 key={rec.id}
                 onClick={() => setViewingRecord(rec)}
@@ -402,7 +461,7 @@ export default function DashboardPage() {
                   <span>View Document & Details →</span>
                 </div>
               </div>
-            ))}
+            )))}
           </div>
         </div>
 

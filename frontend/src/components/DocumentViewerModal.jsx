@@ -1,22 +1,31 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
-  Eye,
+  Edit3,
   FileText,
+  Loader2,
   Maximize2,
   Minimize2,
+  RefreshCw,
   RotateCw,
   Sliders,
   Sparkles,
+  Trash2,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { apiRequest, getRecordFileUrl } from '../api/client';
+import {
+  apiRequest,
+  fetchSignedRecordFileUrl,
+  getRecordStatus,
+  reprocessRecord,
+} from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 export default function DocumentViewerModal({
@@ -26,39 +35,83 @@ export default function DocumentViewerModal({
   onSelectRecord,
   onUpdated,
 }) {
-  const { user, addToast } = useAuth();
+  const { user, addToast, invalidateData } = useAuth();
   const [detail, setDetail] = useState(record);
-  const [activeTab, setActiveTab] = useState('summary'); // summary | extracted | raw
+  const [activeTab, setActiveTab] = useState('extracted'); // extracted | summary | raw
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [brightness, setBrightness] = useState(100);
   const [contrast, setContrast] = useState(100);
   const [grayscale, setGrayscale] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [signedFileUrl, setSignedFileUrl] = useState('');
   const [textContent, setTextContent] = useState('');
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [reprocessing, setReprocessing] = useState(false);
+  const [editingIdx, setEditingIdx] = useState(null);
+  const [editDraft, setEditDraft] = useState({ entity_name: '', entity_value: '', unit: '', reference_range: '' });
 
   useEffect(() => {
     if (!record) return;
+    let active = true;
     setDetail(record);
     setZoom(1);
     setRotation(0);
     setBrightness(100);
     setContrast(100);
     setGrayscale(false);
+    setEditingIdx(null);
+    setSignedFileUrl('');
 
     apiRequest(`/records/${record.id}`)
-      .then((d) => setDetail(d.record))
+      .then((d) => active && setDetail(d.record))
       .catch(() => {});
 
-    if (record.document_type === 'text' || record.document_type === 'signal') {
-      fetch(getRecordFileUrl(record.id, false))
-        .then((r) => r.text())
-        .then((t) => setTextContent(t))
-        .catch(() => setTextContent(record.raw_text || ''));
-    }
+    fetchSignedRecordFileUrl(record.id, false)
+      .then((url) => {
+        if (!active) return;
+        setSignedFileUrl(url);
+        if (record.document_type === 'text' || record.document_type === 'signal') {
+          fetch(url)
+            .then((r) => r.text())
+            .then((t) => active && setTextContent(t))
+            .catch(() => active && setTextContent(record.raw_text || ''));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
   }, [record]);
+
+  useEffect(() => {
+    if (!detail || !['queued', 'processing'].includes(detail.processing_status)) return;
+    let active = true;
+    const timer = setInterval(async () => {
+      try {
+        const st = await getRecordStatus(detail.id);
+        if (!active) return;
+        if (['completed', 'needs_review', 'failed'].includes(st.processing_status)) {
+          const full = await apiRequest(`/records/${detail.id}`);
+          if (active) {
+            setDetail(full.record);
+            invalidateData();
+            if (onUpdated) onUpdated();
+          }
+        } else {
+          setDetail((prev) => (prev ? { ...prev, ...st } : prev));
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [detail?.id, detail?.processing_status]);
 
   if (!record || !detail) return null;
 
@@ -66,10 +119,37 @@ export default function DocumentViewerModal({
   const hasPrev = currentIdx > 0;
   const hasNext = currentIdx >= 0 && currentIdx < recordsList.length - 1;
 
-  const fileUrl = getRecordFileUrl(detail.id, false);
-  const downloadUrl = getRecordFileUrl(detail.id, true);
   const isImage = detail.document_type === 'image';
   const isPdf = detail.document_type === 'pdf';
+
+  const handleDownload = async () => {
+    try {
+      const url = await fetchSignedRecordFileUrl(detail.id, true);
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  };
+
+  const handleReprocess = async () => {
+    setReprocessing(true);
+    try {
+      await reprocessRecord(detail.id);
+      setDetail((prev) => ({
+        ...prev,
+        processing_status: 'queued',
+        status_message: 'Re-queued for document reading & extraction...',
+        error_message: '',
+      }));
+      addToast('Document re-queued for extraction.', 'info');
+      invalidateData();
+      if (onUpdated) onUpdated();
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setReprocessing(false);
+    }
+  };
 
   const handleRegenerateSummary = async () => {
     setLoadingSummary(true);
@@ -79,7 +159,8 @@ export default function DocumentViewerModal({
         body: JSON.stringify({ record_id: detail.id, regenerate: true }),
       });
       setDetail((prev) => ({ ...prev, ai_summary: res.summary }));
-      addToast('AI summary regenerated.', 'success');
+      addToast('AI summary generated.', 'success');
+      invalidateData();
       if (onUpdated) onUpdated();
     } catch (err) {
       addToast(err.message, 'error');
@@ -88,21 +169,72 @@ export default function DocumentViewerModal({
     }
   };
 
-  const handleMarkVerified = async () => {
+  const submitEntitiesUpdate = async (updatedEntities, nextReviewStatus) => {
     setVerifying(true);
     try {
-      const res = await apiRequest(`/records/${detail.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({ review_status: 'verified' }),
+      const res = await apiRequest('/ai/verify', {
+        method: 'POST',
+        body: JSON.stringify({
+          record_id: detail.id,
+          entities: updatedEntities.map((e) => ({
+            id: e.id || null,
+            entity_type: e.entity_type,
+            entity_name: e.entity_name,
+            entity_value: e.entity_value || '',
+            unit: e.unit || '',
+            reference_range: e.reference_range || '',
+            page_number: e.page_number || 1,
+            verified_by_user: Boolean(e.verified_by_user),
+            action: e.action || (e.verified_by_user ? 'confirm' : 'confirm'),
+          })),
+          review_status: nextReviewStatus,
+        }),
       });
       setDetail(res.record);
-      addToast('Record marked as verified.', 'success');
+      setEditingIdx(null);
+      invalidateData();
       if (onUpdated) onUpdated();
+      addToast('Extracted values updated.', 'success');
     } catch (err) {
       addToast(err.message, 'error');
     } finally {
       setVerifying(false);
     }
+  };
+
+  const handleEntityAction = (idx, action) => {
+    const list = [...(detail.extracted_entities || [])];
+    if (action === 'reject') {
+      const remaining = list.filter((_, i) => i !== idx);
+      const allVerified = remaining.length > 0 && remaining.every((e) => e.verified_by_user);
+      submitEntitiesUpdate(remaining, allVerified ? 'verified' : detail.review_status);
+      return;
+    }
+    if (action === 'confirm') {
+      list[idx] = { ...list[idx], verified_by_user: true, action: 'confirm' };
+      const allVerified = list.every((e) => e.verified_by_user);
+      submitEntitiesUpdate(list, allVerified ? 'verified' : 'pending_review');
+      return;
+    }
+    if (action === 'save_edit') {
+      list[idx] = {
+        ...list[idx],
+        ...editDraft,
+        verified_by_user: true,
+        action: 'edit',
+      };
+      const allVerified = list.every((e) => e.verified_by_user);
+      submitEntitiesUpdate(list, allVerified ? 'verified' : 'pending_review');
+    }
+  };
+
+  const handleMarkVerified = async () => {
+    const list = (detail.extracted_entities || []).map((e) => ({
+      ...e,
+      verified_by_user: true,
+      action: 'confirm',
+    }));
+    await submitEntitiesUpdate(list, 'verified');
   };
 
   return (
@@ -157,13 +289,13 @@ export default function DocumentViewerModal({
                 </button>
               </>
             )}
-            <a
-              href={downloadUrl}
-              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+            <button
+              onClick={handleDownload}
+              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors cursor-pointer"
               title="Download Original File"
             >
               <Download className="h-4 w-4" />
-            </a>
+            </button>
             <button
               onClick={() => setFullscreen((f) => !f)}
               className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 transition-colors"
@@ -266,23 +398,31 @@ export default function DocumentViewerModal({
             {/* Viewport */}
             <div className="flex-1 overflow-auto flex items-center justify-center p-4">
               {isImage ? (
-                <img
-                  src={fileUrl}
-                  alt={detail.title}
-                  className="max-w-full max-h-full object-contain rounded-lg shadow-lg transition-transform duration-150"
-                  style={{
-                    transform: `scale(${zoom}) rotate(${rotation}deg)`,
-                    filter: `brightness(${brightness}%) contrast(${contrast}%) ${
-                      grayscale ? 'grayscale(100%)' : ''
-                    }`,
-                  }}
-                />
+                signedFileUrl ? (
+                  <img
+                    src={signedFileUrl}
+                    alt={detail.title}
+                    className="max-w-full max-h-full object-contain rounded-lg shadow-lg transition-transform duration-150"
+                    style={{
+                      transform: `scale(${zoom}) rotate(${rotation}deg)`,
+                      filter: `brightness(${brightness}%) contrast(${contrast}%) ${
+                        grayscale ? 'grayscale(100%)' : ''
+                      }`,
+                    }}
+                  />
+                ) : (
+                  <Loader2 className="h-6 w-6 text-teal-400 animate-spin" />
+                )
               ) : isPdf ? (
-                <iframe
-                  src={fileUrl}
-                  title={detail.title}
-                  className="w-full h-full min-h-[420px] rounded-lg bg-white"
-                />
+                signedFileUrl ? (
+                  <iframe
+                    src={signedFileUrl}
+                    title={detail.title}
+                    className="w-full h-full min-h-[420px] rounded-lg bg-white"
+                  />
+                ) : (
+                  <Loader2 className="h-6 w-6 text-teal-400 animate-spin" />
+                )
               ) : (
                 <pre className="w-full h-full p-4 rounded-xl bg-slate-900 text-teal-100 text-xs font-mono overflow-auto whitespace-pre-wrap border border-slate-800">
                   {textContent || detail.raw_text || 'No previewable text content.'}
@@ -334,6 +474,44 @@ export default function DocumentViewerModal({
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {['queued', 'processing'].includes(detail.processing_status) && (
+                <div className="rounded-xl bg-blue-50 border border-blue-200 p-3 flex items-center gap-2.5 text-xs text-blue-900">
+                  <Loader2 className="h-4 w-4 text-blue-600 animate-spin shrink-0" />
+                  <span>{detail.status_message || 'Reading document & extracting clinical fields...'}</span>
+                </div>
+              )}
+
+              {['needs_review', 'failed'].includes(detail.processing_status) && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-rose-900 space-y-2">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold uppercase tracking-wider text-[11px]">
+                        {detail.processing_status === 'failed' ? 'Extraction Failed' : 'Needs Manual Review'}
+                      </p>
+                      <p className="mt-0.5 text-rose-800">
+                        {detail.error_message || detail.status_message || 'Document could not be read reliably.'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={handleReprocess}
+                    disabled={reprocessing}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>{reprocessing ? 'Re-queuing...' : 'Retry Extraction'}</span>
+                  </button>
+                </div>
+              )}
+
+              {detail.patient_name_warning && (
+                <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 flex items-start gap-2 text-xs text-amber-950">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>{detail.patient_name_warning}</span>
+                </div>
+              )}
+
               {activeTab === 'summary' && (
                 <>
                   {detail.ai_summary ? (
@@ -373,7 +551,11 @@ export default function DocumentViewerModal({
                         </h4>
                         <ul className="space-y-1.5 text-sm text-slate-700 list-disc pl-4">
                           {(detail.ai_summary.key_findings || []).map((f, i) => (
-                            <li key={i}>{f}</li>
+                            <li key={i}>
+                              {typeof f === 'string'
+                                ? f
+                                : `${f.label}: ${f.value}${f.reference_range ? ` (Ref: ${f.reference_range})` : ''}`}
+                            </li>
                           ))}
                         </ul>
                       </div>
@@ -389,7 +571,9 @@ export default function DocumentViewerModal({
                                 key={i}
                                 className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-xs font-medium"
                               >
-                                {m}
+                                {typeof m === 'string'
+                                  ? m
+                                  : `${m.name}: ${m.value} ${m.unit || ''}`.trim()}
                               </span>
                             ))}
                           </div>
@@ -445,33 +629,138 @@ export default function DocumentViewerModal({
               {activeTab === 'extracted' && (
                 <div className="space-y-2.5">
                   {(detail.extracted_entities || []).length === 0 ? (
-                    <p className="text-sm text-slate-500 text-center py-8">
-                      No structured entities extracted from this file.
-                    </p>
+                    <div className="text-center py-8 space-y-2">
+                      <p className="text-sm text-slate-500">
+                        No structured entities extracted from this file.
+                      </p>
+                      <button
+                        onClick={handleReprocess}
+                        disabled={reprocessing}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" /> Retry Extraction
+                      </button>
+                    </div>
                   ) : (
                     detail.extracted_entities.map((ent, idx) => (
                       <div
                         key={ent.id || idx}
-                        className="rounded-xl bg-white border border-slate-200 p-3 flex items-center justify-between gap-3"
+                        className="rounded-xl bg-white border border-slate-200 p-3 space-y-2"
                       >
-                        <div>
-                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-600">
-                            {ent.entity_type}
-                          </span>
-                          <p className="text-sm font-semibold text-slate-900 mt-1">
-                            {ent.entity_name}
-                          </p>
-                          {ent.reference_range && (
-                            <p className="text-xs text-slate-500">Ref: {ent.reference_range}</p>
-                          )}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                                {ent.entity_type}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-400">
+                                p.{ent.page_number || 1} • {Math.round((ent.confidence || 0.8) * 100)}%
+                              </span>
+                              {ent.verified_by_user ? (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  Verified
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                  AI-extracted, please verify
+                                </span>
+                              )}
+                            </div>
+
+                            {editingIdx === idx ? (
+                              <div className="grid grid-cols-2 gap-1.5 mt-2">
+                                <input
+                                  value={editDraft.entity_name}
+                                  onChange={(e) => setEditDraft((d) => ({ ...d, entity_name: e.target.value }))}
+                                  placeholder="Field Name"
+                                  className="rounded border border-slate-300 px-2 py-1 text-xs"
+                                />
+                                <input
+                                  value={editDraft.entity_value}
+                                  onChange={(e) => setEditDraft((d) => ({ ...d, entity_value: e.target.value }))}
+                                  placeholder="Value"
+                                  className="rounded border border-slate-300 px-2 py-1 text-xs"
+                                />
+                                <input
+                                  value={editDraft.unit}
+                                  onChange={(e) => setEditDraft((d) => ({ ...d, unit: e.target.value }))}
+                                  placeholder="Unit"
+                                  className="rounded border border-slate-300 px-2 py-1 text-xs"
+                                />
+                                <input
+                                  value={editDraft.reference_range}
+                                  onChange={(e) => setEditDraft((d) => ({ ...d, reference_range: e.target.value }))}
+                                  placeholder="Reference Range"
+                                  className="rounded border border-slate-300 px-2 py-1 text-xs"
+                                />
+                              </div>
+                            ) : (
+                              <>
+                                <p className="text-sm font-semibold text-slate-900 mt-1">
+                                  {ent.entity_name}:{' '}
+                                  <span className="text-teal-700 font-bold">
+                                    {ent.entity_value} {ent.unit}
+                                  </span>
+                                </p>
+                                {ent.reference_range && (
+                                  <p className="text-xs text-slate-500">Ref: {ent.reference_range}</p>
+                                )}
+                              </>
+                            )}
+                          </div>
                         </div>
-                        <div className="text-right">
-                          <p className="text-sm font-bold text-teal-700">
-                            {ent.entity_value} {ent.unit}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            Conf: {Math.round((ent.confidence || 0.85) * 100)}%
-                          </p>
+
+                        <div className="flex items-center gap-1.5 pt-1 border-t border-slate-100">
+                          {editingIdx === idx ? (
+                            <>
+                              <button
+                                onClick={() => handleEntityAction(idx, 'save_edit')}
+                                disabled={verifying}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                <Check className="h-3 w-3" /> Save
+                              </button>
+                              <button
+                                onClick={() => setEditingIdx(null)}
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              {!ent.verified_by_user && (
+                                <button
+                                  onClick={() => handleEntityAction(idx, 'confirm')}
+                                  disabled={verifying}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold cursor-pointer"
+                                >
+                                  <Check className="h-3 w-3" /> Confirm
+                                </button>
+                              )}
+                              <button
+                                onClick={() => {
+                                  setEditingIdx(idx);
+                                  setEditDraft({
+                                    entity_name: ent.entity_name || '',
+                                    entity_value: ent.entity_value || '',
+                                    unit: ent.unit || '',
+                                    reference_range: ent.reference_range || '',
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                              >
+                                <Edit3 className="h-3 w-3" /> Edit
+                              </button>
+                              <button
+                                onClick={() => handleEntityAction(idx, 'reject')}
+                                disabled={verifying}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" /> Reject
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
                     ))

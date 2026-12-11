@@ -1,5 +1,6 @@
 import hashlib
 import json
+import mimetypes
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -75,6 +76,30 @@ def _infer_doc_type_and_modality(ext: str, category: str) -> tuple[str, str]:
     if ext in {".csv", ".json"}:
         return ("signal", "signal")
     return ("text", "unstructured")
+
+
+def _resolve_media_type(record: MedicalRecord) -> str:
+    mime = (record.mime_type or "").strip().lower()
+    if mime and mime != "application/octet-stream":
+        return mime
+    ext = Path(record.file_name or "").suffix.lower()
+    ext_map = {
+        ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".bmp": "image/bmp",
+        ".tiff": "image/tiff",
+        ".tif": "image/tiff",
+        ".csv": "text/csv",
+        ".json": "application/json",
+        ".txt": "text/plain",
+    }
+    if ext in ext_map:
+        return ext_map[ext]
+    guessed, _ = mimetypes.guess_type(record.file_name or "")
+    return guessed or "application/octet-stream"
 
 
 def _notify_shared_doctors(db: Session, patient: Patient, actor_user_id: int, record: MedicalRecord) -> None:
@@ -696,6 +721,8 @@ def download_or_preview_record_file(
     else:
         headers["Content-Disposition"] = f'inline; filename="{record.file_name}"'
 
+    media_type = _resolve_media_type(record)
+
     if record.file_path.startswith("http://") or record.file_path.startswith("https://"):
         try:
             blob_bytes = read_stored_bytes(record.file_path)
@@ -703,7 +730,7 @@ def download_or_preview_record_file(
             raise HTTPException(status_code=404, detail="Stored blob file could not be retrieved.")
         return Response(
             content=blob_bytes,
-            media_type=record.mime_type or "application/octet-stream",
+            media_type=media_type,
             headers=headers,
         )
 
@@ -713,7 +740,7 @@ def download_or_preview_record_file(
 
     return FileResponse(
         path=str(file_path),
-        media_type=record.mime_type or "application/octet-stream",
+        media_type=media_type,
         headers=headers,
     )
 

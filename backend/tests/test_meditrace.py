@@ -391,7 +391,27 @@ def test_query_string_jwt_rejected_signed_url_accepted(isolated_env: TestClient)
     ok_resp = isolated_env.get(signed_url)
     assert ok_resp.status_code == 200
     assert ok_resp.content.startswith(b"%PDF")
+    assert ok_resp.headers["content-type"].startswith("application/pdf")
 
     # Tampered signature fails with 401
     bad_url = signed_url[:-4] + "0000"
     assert isolated_env.get(bad_url).status_code == 401
+
+
+def test_pdf_uploaded_as_octet_stream_serves_inline_pdf(isolated_env: TestClient):
+    p1 = _register(isolated_env, "mime@example.com", "Mime User")
+    headers = {"Authorization": f"Bearer {p1['access_token']}"}
+    pdf_bytes = _make_pdf_bytes("Lab Report - N1217435\nPlatelet Count: 1.75 Lakhs/cumm\n")
+    up = isolated_env.post(
+        "/api/records/upload",
+        headers=headers,
+        data={"title": "Lab Report - N1217435", "category": "lab_report"},
+        files={"files": ("report.pdf", pdf_bytes, "application/octet-stream")},
+    )
+    assert up.status_code == 201
+    rec_id = up.json()["record"]["id"]
+    signed_url = isolated_env.get(f"/api/records/{rec_id}/file-url", headers=headers).json()["url"]
+    resp = isolated_env.get(signed_url)
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("application/pdf")
+    assert "inline" in resp.headers.get("content-disposition", "")

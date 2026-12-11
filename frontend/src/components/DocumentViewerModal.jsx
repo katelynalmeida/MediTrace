@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Download,
   Edit3,
+  ExternalLink,
   FileText,
   Loader2,
   Maximize2,
@@ -45,6 +46,10 @@ export default function DocumentViewerModal({
   const [grayscale, setGrayscale] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [signedFileUrl, setSignedFileUrl] = useState('');
+  const [previewBlobUrl, setPreviewBlobUrl] = useState('');
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const [previewNonce, setPreviewNonce] = useState(0);
   const [textContent, setTextContent] = useState('');
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [verifying, setVerifying] = useState(false);
@@ -55,6 +60,7 @@ export default function DocumentViewerModal({
   useEffect(() => {
     if (!record) return;
     let active = true;
+    let objectUrl = '';
     setDetail(record);
     setZoom(1);
     setRotation(0);
@@ -63,28 +69,64 @@ export default function DocumentViewerModal({
     setGrayscale(false);
     setEditingIdx(null);
     setSignedFileUrl('');
+    setPreviewBlobUrl('');
+    setTextContent('');
+    setPreviewError('');
+    setLoadingPreview(true);
 
     apiRequest(`/records/${record.id}`)
       .then((d) => active && setDetail(d.record))
       .catch(() => {});
 
     fetchSignedRecordFileUrl(record.id, false)
-      .then((url) => {
+      .then(async (url) => {
         if (!active) return;
         setSignedFileUrl(url);
+
+        const resp = await fetch(url);
+        if (!resp.ok) {
+          let errMsg = `Failed to load file (${resp.status})`;
+          try {
+            const j = await resp.json();
+            if (j?.detail) errMsg = j.detail;
+          } catch {
+            // ignore non-json error body
+          }
+          throw new Error(errMsg);
+        }
+
         if (record.document_type === 'text' || record.document_type === 'signal') {
-          fetch(url)
-            .then((r) => r.text())
-            .then((t) => active && setTextContent(t))
-            .catch(() => active && setTextContent(record.raw_text || ''));
+          const t = await resp.text();
+          if (active) setTextContent(t);
+        } else {
+          const rawBlob = await resp.blob();
+          let typedBlob = rawBlob;
+          if (
+            record.document_type === 'pdf' &&
+            (!rawBlob.type || rawBlob.type === 'application/octet-stream')
+          ) {
+            typedBlob = new Blob([rawBlob], { type: 'application/pdf' });
+          }
+          objectUrl = URL.createObjectURL(typedBlob);
+          if (active) setPreviewBlobUrl(objectUrl);
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!active) return;
+        setPreviewError(err.message || 'Unable to load document preview.');
+        if (record.document_type === 'text' || record.document_type === 'signal') {
+          setTextContent(record.raw_text || '');
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingPreview(false);
+      });
 
     return () => {
       active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [record]);
+  }, [record, previewNonce]);
 
   useEffect(() => {
     if (!detail || !['queued', 'processing'].includes(detail.processing_status)) return;
@@ -121,6 +163,15 @@ export default function DocumentViewerModal({
 
   const isImage = detail.document_type === 'image';
   const isPdf = detail.document_type === 'pdf';
+
+  const handleOpenInNewTab = async () => {
+    try {
+      const url = previewBlobUrl || signedFileUrl || (await fetchSignedRecordFileUrl(detail.id, false));
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  };
 
   const handleDownload = async () => {
     try {
@@ -290,6 +341,13 @@ export default function DocumentViewerModal({
               </>
             )}
             <button
+              onClick={handleOpenInNewTab}
+              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors cursor-pointer"
+              title="Open in New Tab"
+            >
+              <ExternalLink className="h-4 w-4" />
+            </button>
+            <button
               onClick={handleDownload}
               className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors cursor-pointer"
               title="Download Original File"
@@ -397,10 +455,35 @@ export default function DocumentViewerModal({
 
             {/* Viewport */}
             <div className="flex-1 overflow-auto flex items-center justify-center p-4">
-              {isImage ? (
-                signedFileUrl ? (
+              {loadingPreview ? (
+                <div className="flex flex-col items-center gap-2 text-slate-400 text-xs">
+                  <Loader2 className="h-6 w-6 text-teal-400 animate-spin" />
+                  <span>Loading document preview...</span>
+                </div>
+              ) : previewError ? (
+                <div className="max-w-sm text-center space-y-3 bg-slate-900 border border-slate-800 rounded-2xl p-6">
+                  <AlertTriangle className="h-8 w-8 text-amber-400 mx-auto" />
+                  <p className="text-sm font-semibold text-white">Document Preview Unavailable</p>
+                  <p className="text-xs text-slate-400">{previewError}</p>
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    <button
+                      onClick={() => setPreviewNonce((n) => n + 1)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> Retry
+                    </button>
+                    <button
+                      onClick={handleDownload}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5" /> Download
+                    </button>
+                  </div>
+                </div>
+              ) : isImage ? (
+                previewBlobUrl || signedFileUrl ? (
                   <img
-                    src={signedFileUrl}
+                    src={previewBlobUrl || signedFileUrl}
                     alt={detail.title}
                     className="max-w-full max-h-full object-contain rounded-lg shadow-lg transition-transform duration-150"
                     style={{
@@ -414,12 +497,20 @@ export default function DocumentViewerModal({
                   <Loader2 className="h-6 w-6 text-teal-400 animate-spin" />
                 )
               ) : isPdf ? (
-                signedFileUrl ? (
-                  <iframe
-                    src={signedFileUrl}
-                    title={detail.title}
-                    className="w-full h-full min-h-[420px] rounded-lg bg-white"
-                  />
+                previewBlobUrl || signedFileUrl ? (
+                  <div className="w-full h-full flex flex-col gap-2 min-h-[420px]">
+                    <object
+                      data={previewBlobUrl || signedFileUrl}
+                      type="application/pdf"
+                      className="w-full flex-1 min-h-[420px] rounded-lg bg-white"
+                    >
+                      <iframe
+                        src={previewBlobUrl || signedFileUrl}
+                        title={detail.title}
+                        className="w-full h-full min-h-[420px] rounded-lg bg-white"
+                      />
+                    </object>
+                  </div>
                 ) : (
                   <Loader2 className="h-6 w-6 text-teal-400 animate-spin" />
                 )
